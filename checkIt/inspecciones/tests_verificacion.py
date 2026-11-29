@@ -221,11 +221,15 @@ class PruebaDeInclusionTest(_Base):
         for h in hashes:
             self._evidencia(h)
         self._completar()
+        manifiesto = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
+        raiz = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
         for indice, h in enumerate(hashes):
             m = self._consultar(h)['manifiestos'][0]
-            self.assertEqual((m['indice'], m['total'], m['raiz']), (indice, total, _raiz(*hashes)))
+            self.assertEqual((m['version'], m['indice'], m['total'], m['raiz']), (2, indice, total, raiz))
+            # Como el navegador: la hoja v2 sale de la foto y del hash de sus metadatos
+            hoja = b'\x01' + bytes.fromhex(h) + bytes.fromhex(m['metadatos_sha256'])
             self.assertTrue(merkle.verificar_inclusion(
-                bytes.fromhex(h), m['indice'], m['total'], [bytes.fromhex(p) for p in m['prueba']],
+                hoja, m['indice'], m['total'], [bytes.fromhex(p) for p in m['prueba']],
                 bytes.fromhex(m['raiz']),
             ))
 
@@ -253,12 +257,14 @@ class PruebaDeInclusionTest(_Base):
         self.assertEqual(huella_sellada(base64.b64decode(m['sello']['token'])), m['raiz'])
 
     def test_devuelve_el_arbol_y_la_version(self):
-        self._evidencia(_hash(1))
+        self._evidencia(_hash(1), estancia='Cocina secreta')
         self._completar()
         m = self._consultar(_hash(1))['manifiestos'][0]
-        self.assertEqual((m['version'], m['arbol'], m['vigente']), (1, 'RFC6962-SHA256', True))
-        # En v1 la hoja es la foto: no hay metadatos sellados
-        self.assertIsNone(m['metadatos_sha256'])
+        self.assertEqual((m['version'], m['arbol'], m['vigente']), (2, 'RFC6962-SHA256', True))
+        # Lo generado al completar es v2: hash con sal de los metadatos, nunca los metadatos
+        hoja = Inspeccion.objects.get(pk=self.inspeccion.pk).manifiesto['hojas'][0]
+        self.assertEqual(m['metadatos_sha256'], metadatos_sha256(hoja))
+        self.assertNotIn('Cocina', json.dumps(m))
 
 
 class SinClaveNoSeAprendeNadaTest(_Base):

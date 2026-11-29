@@ -1163,7 +1163,7 @@ class TestigoRaizTest(BaseSalientesTest):
         self.inspeccion.refresh_from_db()
         manifiesto = EntregaWebhook.objects.get().payload['data']['manifiesto']
         self.assertEqual(manifiesto['raiz'], self.inspeccion.manifiesto_raiz)
-        self.assertEqual(manifiesto['hojas'], 0)
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (2, 0, 0))
         self.assertIsNone(manifiesto['tsa_timestamp'])
 
     def test_sellar_emite_manifiesto_sellado_una_vez(self, mock_encolar):
@@ -1240,7 +1240,48 @@ class TestigoRaizTest(BaseSalientesTest):
         from .salientes import construir_payload
         manifiesto = construir_payload('pdf.listo', self.inspeccion, uuid4())['data']['manifiesto']
         self.assertIsNone(manifiesto['hojas'])
+        self.assertIsNone(manifiesto['version'])
+        self.assertIsNone(manifiesto['evidencias'])
         self.assertTrue(manifiesto['raiz'])
+
+    def test_v2_distingue_evidencias_de_hojas(self, mock_encolar):
+        # ADR-005: con checklist, el manifiesto tiene una hoja más que evidencias
+        from inspecciones.models import Evidencia, PuntoInspeccion
+        from inspecciones.services.checklist import instanciar_checklist
+        from propiedades.models import PlantillaChecklist
+        plantilla = PlantillaChecklist.objects.create(owner=self.admin, nombre='Piso', estructura={
+            'estancias': [{'nombre': 'Cocina', 'puntos': [{'texto': 'Horno'}]}],
+        })
+        instanciar_checklist(self.inspeccion, plantilla)
+        PuntoInspeccion.objects.filter(inspeccion=self.inspeccion).update(resultado='OK')
+        for n in range(2):
+            Evidencia.objects.create(inspeccion=self.inspeccion, foto='evidencias/x.jpg', hash_sha256=f'{n:064x}')
+        self._completar()
+        manifiesto = EntregaWebhook.objects.get(evento='inspeccion.completada').payload['data']['manifiesto']
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (2, 2, 3))
+        # El PMS no recibe los metadatos sellados ni las sales: solo estas claves
+        self.assertEqual(set(manifiesto), {
+            'raiz', 'version', 'hojas', 'evidencias', 'tsa_token', 'tsa_timestamp', 'tsa_url',
+            'tsa_cualificada', 'tsa_verificado', 'raiz_anterior',
+        })
+        for dato in ('Cocina', 'Horno'):
+            self.assertNotIn(dato, json.dumps(manifiesto))
+
+    def test_v1_cuenta_todas_las_hojas_como_evidencias(self, mock_encolar):
+        self._completar()
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
+            manifiesto={'hojas': [{'evidencia': 1, 'sha256': 'a' * 64}, {'evidencia': 2, 'sha256': 'b' * 64}]},
+        )
+        from .salientes import construir_payload
+        manifiesto = construir_payload('pdf.listo', self.inspeccion, uuid4())['data']['manifiesto']
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (1, 2, 2))
+
+    def test_version_desconocida_no_inventa_el_numero_de_evidencias(self, mock_encolar):
+        self._completar()
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(manifiesto={'version': 3, 'hojas': [{}, {}]})
+        from .salientes import construir_payload
+        manifiesto = construir_payload('pdf.listo', self.inspeccion, uuid4())['data']['manifiesto']
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (None, None, 2))
 
     def test_fallo_al_avisar_no_marca_el_pdf_como_error(self, mock_encolar):
         # Si avisar falla, el PDF ya guardado como LISTO no debe pasar a ERROR ni regenerarse

@@ -1,5 +1,6 @@
 """Checklist en las salidas (#19, sesión 2): acta PDF, paquete probatorio, reapertura y
-webhook saliente. Declarado por el operario y fuera del manifiesto sellado."""
+webhook saliente. Declarado por el operario; desde el manifiesto v2 (ADR-005) va sellado en su
+última hoja, y en los v1 queda fuera del sello."""
 import json
 import os
 import tempfile
@@ -61,11 +62,52 @@ class ActaChecklistTest(_ConChecklist, TestCase):
         self.assertIn('Checklist', texto)
         self.assertIn('Vivienda', texto)
         self.assertIn('3 puntos: 0 OK, 1 con daño, 1 no aplica, 1 sin marcar', texto)
-        self.assertIn('no forma parte del manifiesto sellado', texto)
+        # Sin completar aún no hay manifiesto: se dirá al congelarlo
+        self.assertIn('se sella con el manifiesto al completar la inspección', texto)
         for fragmento in ('Cocina', 'Baño', 'Encimera', 'Vista general', 'Grifo', 'Daño', 'No aplica', 'Sin marcar', '#2'):
             self.assertIn(fragmento, texto)
         # La nota es texto del operario: el marcado no se interpreta
         self.assertIn('Quemadura <b>grande</b> & fea', texto)
+
+    def _congelar(self):
+        from .services.manifiesto import congelar_manifiesto
+        Inspeccion.objects.filter(pk=self.insp.pk).update(estado=Inspeccion.Estado.COMPLETADA)
+        congelar_manifiesto(self.insp.pk)
+        self.insp.refresh_from_db()
+
+    def test_con_manifiesto_v2_dice_que_el_checklist_va_sellado(self):
+        self._crear_checklist(self.insp, self.admin)
+        self._congelar()
+        texto = self._seccion()
+        self.assertIn('sellado en la última hoja del manifiesto', texto)
+        self.assertNotIn('no forma parte del manifiesto sellado', texto)
+
+    def test_checklist_cambiado_tras_sellar_no_se_presenta_como_sellado(self):
+        self._crear_checklist(self.insp, self.admin)
+        self._congelar()
+        _marcar(self.insp, 'Grifo', 'DANO')
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            texto = self._seccion()
+        self.assertIn('no coincide con el sellado', texto)
+        self.assertNotIn('sellado en la última hoja del manifiesto', texto)
+
+    def test_completada_sin_manifiesto_no_promete_sellarlo(self):
+        self._crear_checklist(self.insp, self.admin)
+        Inspeccion.objects.filter(pk=self.insp.pk).update(estado=Inspeccion.Estado.COMPLETADA)
+        self.insp.refresh_from_db()
+        texto = self._seccion()
+        self.assertIn('aún no se ha congelado', texto)
+        self.assertNotIn('al completar la inspección', texto)
+
+    def test_con_manifiesto_v1_dice_que_no_forma_parte(self):
+        self._crear_checklist(self.insp, self.admin)
+        Inspeccion.objects.filter(pk=self.insp.pk).update(
+            manifiesto={'version': 1, 'hojas': [{'evidencia': 1, 'sha256': 'a' * 64}]}, manifiesto_raiz='ab' * 32,
+        )
+        self.insp.refresh_from_db()
+        texto = self._seccion()
+        self.assertIn('no forma parte del manifiesto sellado', texto)
+        self.assertNotIn('sellado en la última hoja', texto)
 
     def test_la_nota_no_inyecta_marcado_en_el_paragraph(self):
         from reportlab.platypus import Table

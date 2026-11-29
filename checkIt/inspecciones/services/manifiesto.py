@@ -2,7 +2,8 @@
 Manifiesto Merkle por inspección.
 
 Al completarse la inspección se congela, en la misma transacción, la lista
-ordenada de hashes de sus evidencias, y después se sella con la TSA del perfil
+ordenada de sus evidencias (hash de la foto y metadatos declarados con sal) y,
+si lo hay, el checklist (manifiesto v2, ADR-005), y después se sella con la TSA del perfil
 ``manifiesto`` solo la raíz del árbol: un sello por inspección en vez de uno
 por foto. Cada foto se puede probar después con su ruta de inclusión (ver
 services/merkle.py).
@@ -15,6 +16,7 @@ congela uno nuevo.
 import base64
 import logging
 import re
+import secrets
 
 from django.db import transaction
 from django.utils import timezone
@@ -22,10 +24,12 @@ from django.utils import timezone
 from ..models import Inspeccion
 from . import merkle
 from .tsa import PERFIL_MANIFIESTO, solicitar_sello_tiempo
+from .verificador_paquete import CAMPOS_SELLADOS, hoja_de_checklist, hojas_del_manifiesto, tiene_foto, version_de
 
 logger = logging.getLogger(__name__)
 
-VERSION_MANIFIESTO = 1
+VERSION_MANIFIESTO = 2
+_BYTES_SAL = 16
 _HASH_HEX = re.compile(r'^[0-9a-f]{64}$')
 
 _CAMPOS_VACIOS = {
@@ -46,28 +50,107 @@ CAMPOS_AL_CONGELAR = ('manifiesto', 'manifiesto_raiz')
 CAMPOS_AL_REABRIR = (*_CAMPOS_VACIOS, 'manifiestos_anteriores')
 
 
-def construir_manifiesto(inspeccion):
-    """Manifiesto canónico: hojas ordenadas por id de evidencia y raíz RFC 6962 en hex."""
-    hojas = []
-    for evidencia_id, hash_sha256 in inspeccion.evidencias.order_by('pk').values_list('pk', 'hash_sha256'):
+class ManifiestoNoSellable(ValueError):
+    """Alguna hoja no cumple el formato v2 (p. ej. supera el tope de bytes): mejor no
+    completar que sellar algo que verificar.py no podría comprobar."""
+
+
+def _sal():
+    # Aleatoria por hoja: sin ella, el hash de los metadatos dejaría adivinar «Cocina»
+    return secrets.token_hex(_BYTES_SAL)
+
+
+def _declarados(inspeccion):
+    """(id, hash válido o None, metadatos sin sal) de cada evidencia, por id. Lo que se
+    sella de cada foto: tal como está en la BD, lo vacío como None."""
+    filas = inspeccion.evidencias.order_by('pk').values_list(
+        'pk', 'hash_sha256', 'estancia', 'descripcion', 'punto_id', 'capturada_en',
+    )
+    for evidencia_id, hash_sha256, estancia, descripcion, punto_id, capturada_en in filas:
         hash_txt = (hash_sha256 or '').strip().lower()
-        if _HASH_HEX.match(hash_txt):
-            hojas.append({'evidencia': evidencia_id, 'sha256': hash_txt})
+        yield evidencia_id, hash_txt if _HASH_HEX.match(hash_txt) else None, {
+            'evidencia': evidencia_id,
+            'estancia': estancia,
+            'descripcion': descripcion,
+            'punto': punto_id,
+            'capturada_en': capturada_en.isoformat() if capturada_en else None,
+        }
+
+
+def construir_manifiesto(inspeccion):
+    """Manifiesto v2 (ADR-005): una hoja por foto con sus metadatos declarados y su sal,
+    ordenadas por id de evidencia, más una hoja final con el checklist si lo hay. La raíz
+    (RFC 6962, hex) la calcula la misma referencia que usa verificar.py."""
+    from .checklist import checklist_canonico
+
+    hojas = []
+    for evidencia_id, hash_txt, metadatos in _declarados(inspeccion):
+        if hash_txt:
+            hojas.append({
+                'tipo': 'foto', 'evidencia': evidencia_id, 'sha256': hash_txt,
+                'metadatos': {**metadatos, 'sal': _sal()},
+            })
         else:
             # La subida ya rechaza hashes mal formados: esto solo afecta a datos antiguos
             logger.warning(
                 'Evidencia %s sin hash SHA-256 válido: queda fuera del manifiesto de la inspección %s',
                 evidencia_id, inspeccion.pk,
             )
-    raiz = merkle.raiz([bytes.fromhex(h['sha256']) for h in hojas]).hex()
-    return {
+    checklist = checklist_canonico(inspeccion)
+    if checklist is not None:
+        hojas.append({'tipo': 'checklist', 'checklist': checklist, 'sal': _sal()})
+    manifiesto = {
         'version': VERSION_MANIFIESTO,
         'inspeccion': inspeccion.pk,
         'algoritmo': 'sha256',
         'arbol': 'RFC6962-SHA256',
         'hojas': hojas,
-        'raiz': raiz,
     }
+    try:
+        manifiesto['raiz'] = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
+    except ValueError as e:
+        logger.warning('Manifiesto de la inspección %s no sellable: %s', inspeccion.pk, e)
+        raise ManifiestoNoSellable(str(e)) from e
+    return manifiesto
+
+
+def leer_manifiesto(manifiesto):
+    """(versión, número de fotos) de un manifiesto guardado, validado con la misma
+    referencia que verificar.py; (None, None) si no se puede interpretar. Quien lo llama
+    decide cómo avisar: un manifiesto ilegible no es ni v1 ni v2."""
+    try:
+        hojas_del_manifiesto(manifiesto)
+        version = version_de(manifiesto)
+    except (ValueError, TypeError, KeyError):
+        return None, None
+    return version, sum(1 for hoja in manifiesto['hojas'] if tiene_foto(hoja, version))
+
+
+def diferencias_con_lo_sellado(inspeccion):
+    """Lo que en la BD ya no es lo sellado en un manifiesto v2 legible: textos cortos para
+    el log y el acta. Vacía si coincide, si es v1 o si no hay manifiesto."""
+    from .checklist import checklist_canonico
+
+    manifiesto = inspeccion.manifiesto
+    if not inspeccion.manifiesto_raiz or leer_manifiesto(manifiesto)[0] != 2:
+        return []
+    actuales = {evidencia_id: metadatos for evidencia_id, _, metadatos in _declarados(inspeccion)}
+    diferencias = []
+    for hoja in manifiesto['hojas']:
+        if hoja['tipo'] == 'checklist':
+            if hoja['checklist'] != checklist_canonico(inspeccion):
+                diferencias.append('el checklist')
+            continue
+        actual = actuales.get(hoja['evidencia'])
+        if actual is None:
+            diferencias.append(f'la evidencia {hoja["evidencia"]} ya no está')
+            continue
+        campos = [c for c in CAMPOS_SELLADOS if hoja['metadatos'].get(c) != actual[c]]
+        if campos:
+            diferencias.append(f'{", ".join(campos)} de la evidencia {hoja["evidencia"]}')
+    if hoja_de_checklist(manifiesto) is None and checklist_canonico(inspeccion) is not None:
+        diferencias.append('el checklist (no estaba al completar)')
+    return diferencias
 
 
 def congelar_manifiesto(inspeccion_id):
@@ -110,8 +193,10 @@ def reabrir_manifiesto(inspeccion_id):
                 'tsa_verificado': inspeccion.manifiesto_tsa_verificado,
                 'archivado': timezone.now().isoformat(),
             })
-            # El checklist tal como estaba al completar (fuera del sello, como en el acta)
-            checklist = checklist_canonico(inspeccion)
+            # v1: el checklist tal como estaba al completar, fuera del sello (única copia).
+            # En v2 ya va sellado dentro del manifiesto archivado: una copia de la BD
+            # podría no coincidir con lo sellado
+            checklist = checklist_canonico(inspeccion) if leer_manifiesto(inspeccion.manifiesto)[0] == 1 else None
             if checklist is not None:
                 anteriores[-1]['checklist'] = checklist
         Inspeccion.objects.filter(pk=inspeccion_id).update(manifiestos_anteriores=anteriores, **_CAMPOS_VACIOS)
@@ -136,10 +221,20 @@ def sellar_manifiesto(inspeccion_id):
     if inspeccion.manifiesto_tsa_token:
         return True
 
+    pendientes = Inspeccion.objects.filter(pk=inspeccion_id)
     # Inspecciones completadas sin pasar por la señal (p. ej. con queryset.update())
     if not inspeccion.manifiesto_raiz:
-        congelar_manifiesto(inspeccion_id)
-    pendientes = Inspeccion.objects.filter(pk=inspeccion_id)
+        try:
+            congelar_manifiesto(inspeccion_id)
+        except ManifiestoNoSellable:
+            # Sin esto, la inspección encabezaría siempre la cola del re-sellado y cortaría
+            # el lote; el intento queda anotado para que rote
+            pendientes.update(manifiesto_tsa_ultimo_intento=timezone.now())
+            logger.error(
+                'Inspección %s completada sin manifiesto: no se puede sellar (hoja demasiado grande)',
+                inspeccion_id,
+            )
+            return False
     raiz = pendientes.values_list('manifiesto_raiz', flat=True).first()
     if not raiz:
         return False

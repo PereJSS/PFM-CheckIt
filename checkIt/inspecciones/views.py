@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.signing import BadSignature, SignatureExpired
 from .models import Inspeccion
 from .serializers import InspeccionSerializer
+from .services.manifiesto import ManifiestoNoSellable
 from .services.tsa import solicitar_sello_tiempo
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
@@ -188,6 +189,16 @@ def _can_access_evidence(usuario, evidencia):
 class _ChecklistIncompleto(Exception):
     def __init__(self, faltas):
         self.faltas = faltas
+
+
+def _respuesta_no_sellable():
+    # Las hojas tienen un tope de tamaño (ADR-005): con notas o descripciones enormes, el
+    # manifiesto no se podría verificar. La inspección no se completa
+    return Response(
+        {"error": "El checklist o las descripciones son demasiado largos para sellarlos: "
+                  "acorta las notas o las descripciones y vuelve a completar."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
 
 
 def _respuesta_faltas(faltas):
@@ -388,6 +399,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 self.perform_update(serializer)
             except _ChecklistIncompleto as e:
                 return _respuesta_faltas(e.faltas)
+            except ManifiestoNoSellable:
+                return _respuesta_no_sellable()
             return Response(serializer.data)
 
         # Operario: solo puede marcar su inspección asignada como COMPLETADA.
@@ -413,6 +426,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             self.perform_update(serializer)
         except _ChecklistIncompleto as e:
             return _respuesta_faltas(e.faltas)
+        except ManifiestoNoSellable:
+            return _respuesta_no_sellable()
         return Response(serializer.data)
 
     def perform_update(self, serializer):

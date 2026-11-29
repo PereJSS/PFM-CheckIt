@@ -1,8 +1,8 @@
 """Estancia de cada foto en su propio campo.
 
 Antes solo viajaba dentro de `descripcion`, y solo si el operario no escribía nada: con una
-descripción, el acta no decía en qué estancia estaba la foto. La declara el operario y queda
-fuera del manifiesto sellado, como la descripción y la hora del dispositivo.
+descripción, el acta no decía en qué estancia estaba la foto. La declara el operario y, desde
+el manifiesto v2 (ADR-005), queda sellada junto con la descripción y la hora del dispositivo.
 """
 from unittest.mock import patch
 
@@ -91,18 +91,21 @@ class EstanciaEnSubidaTest(APITestCase):
         self.assertEqual(resp.data['evidencias'][0]['estancia'], 'Terraza')
 
 
-class EstanciaFueraDelSelloTest(TestCase):
-    def test_la_estancia_no_cambia_las_hojas_ni_la_raiz(self):
-        # Lo sellado no puede depender de un dato que declara el operario
+class EstanciaDentroDelSelloTest(TestCase):
+    def test_la_estancia_va_en_los_metadatos_sellados_y_cambia_la_raiz(self):
+        # ADR-005: lo que declara el operario queda sellado; cambiarlo después se detecta
         admin = User.objects.create_user(username='admin', password='x', role=User.Role.ADMIN)
         prop = Propiedad.objects.create(owner=admin, nombre='Prop', direccion='C1')
         insp = Inspeccion.objects.create(propiedad=prop)
         ev = Evidencia.objects.create(inspeccion=insp, foto='evidencias/x.jpg', hash_sha256='a' * 64)
-        antes = construir_manifiesto(insp)
-        Evidencia.objects.filter(pk=ev.pk).update(estancia='Cocina')
-        despues = construir_manifiesto(insp)
-        self.assertEqual(antes, despues)
-        self.assertEqual(set(despues['hojas'][0]), {'evidencia', 'sha256'})
+        # Sal fija: solo puede cambiar la raíz la estancia
+        with patch('inspecciones.services.manifiesto.secrets.token_hex', return_value='ab' * 16):
+            antes = construir_manifiesto(insp)
+            Evidencia.objects.filter(pk=ev.pk).update(estancia='Cocina')
+            despues = construir_manifiesto(insp)
+        self.assertIsNone(antes['hojas'][0]['metadatos']['estancia'])
+        self.assertEqual(despues['hojas'][0]['metadatos']['estancia'], 'Cocina')
+        self.assertNotEqual(antes['raiz'], despues['raiz'])
 
 
 class EstanciaEnElPdfTest(TestCase):
