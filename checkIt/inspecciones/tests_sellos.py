@@ -347,6 +347,17 @@ class MerkleTest(TestCase):
 # Manifiesto por inspección
 # ---------------------------------------------------------------------------
 
+def _raiz_comprobada(test, manifiesto, *hashes):
+    """Raíz de un manifiesto generado (v2, sales aleatorias): se recalcula desde sus hojas,
+    que tienen que sellar exactamente esas fotos y en ese orden."""
+    from .services.verificador_paquete import hojas_del_manifiesto
+    test.assertEqual(manifiesto['version'], 2)
+    test.assertEqual([h['sha256'] for h in manifiesto['hojas'] if h['tipo'] == 'foto'], list(hashes))
+    raiz = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
+    test.assertEqual(manifiesto['raiz'], raiz)
+    return raiz
+
+
 class _ConInspeccion:
     def _crear_inspeccion(self):
         self.admin = User.objects.create_user(username='admin_m', password='Pass1234!', role=User.Role.ADMIN)
@@ -383,15 +394,14 @@ class ManifiestoTest(_ConInspeccion, TestCase):
         self._evidencia('no-es-un-hash')
         e2 = self._evidencia(HASH_A.upper())
         m = construir_manifiesto(self.inspeccion)
-        self.assertEqual(m['version'], 1)
+        self.assertEqual(m['version'], 2)
         self.assertEqual(m['inspeccion'], self.inspeccion.pk)
         self.assertEqual(m['arbol'], 'RFC6962-SHA256')
-        self.assertEqual(m['hojas'], [
-            {'evidencia': e1.pk, 'sha256': HASH_B},
-            {'evidencia': e2.pk, 'sha256': HASH_A},
+        self.assertEqual([(h['tipo'], h['evidencia'], h['sha256']) for h in m['hojas']], [
+            ('foto', e1.pk, HASH_B),
+            ('foto', e2.pk, HASH_A),
         ])
-        esperada = merkle.raiz([bytes.fromhex(HASH_B), bytes.fromhex(HASH_A)]).hex()
-        self.assertEqual(m['raiz'], esperada)
+        _raiz_comprobada(self, m, HASH_B, HASH_A)
 
     @patch('inspecciones.services.manifiesto.solicitar_sello_tiempo')
     def test_sellar_guarda_manifiesto_y_sella_la_raiz_con_el_perfil_manifiesto(self, mock_tsa):
@@ -402,7 +412,7 @@ class ManifiestoTest(_ConInspeccion, TestCase):
         self._completar()
         self.assertTrue(sellar_manifiesto(self.inspeccion.pk))
         self.inspeccion.refresh_from_db()
-        raiz = merkle.raiz([bytes.fromhex(HASH_A), bytes.fromhex(HASH_B)]).hex()
+        raiz = _raiz_comprobada(self, self.inspeccion.manifiesto, HASH_A, HASH_B)
         self.assertEqual(self.inspeccion.manifiesto_raiz, raiz)
         self.assertEqual(self.inspeccion.manifiesto['raiz'], raiz)
         self.assertEqual(bytes(self.inspeccion.manifiesto_tsa_token), b'token-manifiesto')
@@ -606,6 +616,63 @@ class PdfManifiestoTest(_ConInspeccion, TestCase):
     def test_indica_manifiesto_pendiente(self):
         self.assertIn('pendiente', self._seccion().lower())
 
+    def _con_manifiesto(self, manifiesto):
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
+            manifiesto_raiz='ab' * 32, manifiesto=manifiesto, manifiesto_tsa_token=b'tok',
+        )
+
+    def test_v2_cuenta_solo_las_fotos_y_dice_que_sella_lo_declarado(self):
+        from .tests_manifiesto_v2 import FOTO_2, SAL_2, hoja_checklist, hoja_foto, manifiesto_v2
+        self._con_manifiesto(manifiesto_v2([hoja_foto(), hoja_foto(12, FOTO_2, SAL_2), hoja_checklist()]))
+        texto = self._seccion()
+        self.assertIn('Evidencias incluidas\n2\n', texto)
+        self.assertIn('Versión del manifiesto\n2\n', texto)
+        self.assertIn('Checklist\nSellado en la última hoja del manifiesto', texto)
+        self.assertIn('estancia, descripción, punto del checklist y hora del dispositivo', texto)
+        # Sellar no es certificar
+        self.assertIn('no que sean ciertos', texto)
+        self.assertNotIn('solo se sellan las fotos', texto)
+
+    def test_v2_sin_checklist_no_dice_que_lo_sella(self):
+        from .tests_manifiesto_v2 import hoja_foto, manifiesto_v2
+        self._con_manifiesto(manifiesto_v2([hoja_foto()]))
+        texto = self._seccion()
+        self.assertIn('Evidencias incluidas\n1\n', texto)
+        self.assertNotIn('Sellado en la última hoja', texto)
+
+    def test_v1_dice_que_solo_se_sellan_las_fotos(self):
+        self._con_manifiesto({'hojas': [{'evidencia': 1, 'sha256': HASH_A}, {'evidencia': 2, 'sha256': HASH_B}]})
+        texto = self._seccion()
+        self.assertIn('Evidencias incluidas\n2\n', texto)
+        self.assertIn('Versión del manifiesto\n1\n', texto)
+        self.assertIn('solo se sellan las fotos', texto)
+        self.assertNotIn('punto del checklist y hora del dispositivo', texto)
+
+    def test_manifiesto_ilegible_no_promete_nada_sellado(self):
+        for ilegible in ({'version': 3, 'hojas': [{}]}, {'hojas': [{}, {}]}):
+            with self.subTest(manifiesto=ilegible):
+                self._con_manifiesto(ilegible)
+                with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+                    texto = self._seccion()
+                self.assertIn('Evidencias incluidas\n—\n', texto)
+                self.assertIn('Versión del manifiesto\n—\n', texto)
+                self.assertIn('no se puede interpretar', texto)
+                # Ni lo de v2 ni lo de v1: no se sabe qué cubre el sello
+                self.assertNotIn('punto del checklist y hora del dispositivo', texto)
+                self.assertNotIn('solo se sellan las fotos', texto)
+
+    def test_v2_con_la_bd_cambiada_avisa_en_el_acta(self):
+        from .services.manifiesto import congelar_manifiesto
+        ev = self._evidencia(HASH_A)
+        self._completar()
+        congelar_manifiesto(self.inspeccion.pk)
+        self.assertNotIn('ya no coincide', self._seccion())
+        Evidencia.objects.filter(pk=ev.pk).update(estancia='Baño')
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            texto = self._seccion()
+        self.assertIn('ya no coincide con lo sellado', texto)
+        self.assertIn(f'estancia de la evidencia {ev.pk}', texto)
+
     def test_informe_completo_se_genera_con_la_seccion(self):
         from .services.pdf_generator import generar_informe_base
         with tempfile.TemporaryDirectory() as d:
@@ -779,10 +846,28 @@ class ManifiestoCicloDeVidaTest(_ConInspeccion, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
         self.inspeccion.refresh_from_db()
 
+    def test_manifiesto_que_no_cabe_en_una_hoja_da_400_y_no_completa(self):
+        # Mejor no completar que sellar algo que verificar.py no podría comprobar
+        Evidencia.objects.create(
+            inspeccion=self.inspeccion, foto=_make_image(), hash_sha256=HASH_A, descripcion='x' * 200,
+        )
+        for usuario in (self.operario, self.admin):
+            with self.subTest(usuario=usuario.username), \
+                    patch('inspecciones.services.verificador_paquete.MAX_BYTES_HOJA', 100):
+                self.client.force_authenticate(usuario)
+                resp = self.client.patch(
+                    f'/api/v1/inspecciones/{self.inspeccion.pk}/', {'estado': 'COMPLETADA'}, format='json',
+                )
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.content)
+                self.assertIn('demasiado', resp.data['error'])
+                self.inspeccion.refresh_from_db()
+                self.assertNotEqual(self.inspeccion.estado, Inspeccion.Estado.COMPLETADA)
+                self.assertIsNone(self.inspeccion.manifiesto_raiz)
+
     def test_se_congela_en_la_misma_transaccion_que_la_transicion(self):
         self._evidencia(HASH_A)
         self._patch_estado(self.operario, 'COMPLETADA')
-        esperada = merkle.raiz([bytes.fromhex(HASH_A)]).hex()
+        esperada = _raiz_comprobada(self, self.inspeccion.manifiesto, HASH_A)
         self.assertEqual(self.inspeccion.manifiesto_raiz, esperada)
 
     @patch('inspecciones.services.manifiesto.solicitar_sello_tiempo')
@@ -808,7 +893,7 @@ class ManifiestoCicloDeVidaTest(_ConInspeccion, APITestCase):
         self._patch_estado(self.operario, 'COMPLETADA')
         self.assertTrue(sellar_manifiesto(self.inspeccion.pk))
         self.inspeccion.refresh_from_db()
-        nueva = merkle.raiz([bytes.fromhex(HASH_A), bytes.fromhex(HASH_B)]).hex()
+        nueva = _raiz_comprobada(self, self.inspeccion.manifiesto, HASH_A, HASH_B)
         self.assertEqual(self.inspeccion.manifiesto_raiz, nueva)
         mock_tsa.assert_called_with(nueva, perfil='manifiesto')
 
@@ -859,7 +944,8 @@ class ManifiestoCicloDeVidaTest(_ConInspeccion, APITestCase):
                 patch('inspecciones.services.pdf_signer.firmar_pdf_reclamacion',
                       side_effect=lambda entrada, salida: os.replace(entrada, salida)):
             generar_pdf_async(self.inspeccion.pk)
-        self.assertEqual(raices, [merkle.raiz([bytes.fromhex(HASH_A)]).hex()])
+        manifiesto = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
+        self.assertEqual(raices, [_raiz_comprobada(self, manifiesto, HASH_A)])
 
 
 class ClaveFirmaCheckTest(TestCase):
@@ -994,7 +1080,6 @@ class InstanciaObsoletaTest(_ConInspeccion, TestCase):
     def setUp(self):
         self._crear_inspeccion()
         self._evidencia(HASH_A)
-        self.raiz = merkle.raiz([bytes.fromhex(HASH_A)]).hex()
 
     def _guardar_estado(self, estado):
         self.inspeccion.estado = estado
@@ -1014,8 +1099,9 @@ class InstanciaObsoletaTest(_ConInspeccion, TestCase):
 
     def test_al_completar_la_instancia_ve_la_raiz_congelada(self):
         self._guardar_estado(Inspeccion.Estado.COMPLETADA)
-        self.assertEqual(self.inspeccion.manifiesto_raiz, self.raiz)
-        self.assertEqual(self.inspeccion.manifiesto['raiz'], self.raiz)
+        raiz = _raiz_comprobada(self, self._en_bd().manifiesto, HASH_A)
+        self.assertEqual(self.inspeccion.manifiesto_raiz, raiz)
+        self.assertEqual(self.inspeccion.manifiesto['raiz'], raiz)
 
     def test_al_reabrir_la_instancia_ve_el_archivo_y_los_campos_vacios(self):
         self._completar_y_sellar()
@@ -1038,12 +1124,13 @@ class InstanciaObsoletaTest(_ConInspeccion, TestCase):
     def test_reabrir_y_completar_con_la_misma_instancia_conserva_archivo_y_raiz_nueva(self):
         self._completar_y_sellar()
         self.inspeccion.refresh_from_db()
+        primera = self.inspeccion.manifiesto_raiz
         self._guardar_estado(Inspeccion.Estado.EN_PROGRESO)
         self._evidencia(HASH_B)
         self._guardar_estado(Inspeccion.Estado.COMPLETADA)
         guardada = self._en_bd()
-        self.assertEqual(guardada.manifiesto_raiz, merkle.raiz([bytes.fromhex(HASH_A), bytes.fromhex(HASH_B)]).hex())
-        self.assertEqual([a['raiz'] for a in guardada.manifiestos_anteriores], [self.raiz])
+        self.assertEqual(guardada.manifiesto_raiz, _raiz_comprobada(self, guardada.manifiesto, HASH_A, HASH_B))
+        self.assertEqual([a['raiz'] for a in guardada.manifiestos_anteriores], [primera])
 
     def test_segundo_save_tras_reabrir_no_devuelve_el_pdf_a_listo(self):
         self._completar_y_sellar()
@@ -1073,10 +1160,11 @@ class InstanciaObsoletaTest(_ConInspeccion, TestCase):
     def test_reabrir_con_una_instancia_leida_antes_del_sello_archiva_el_sello(self):
         self._guardar_estado(Inspeccion.Estado.COMPLETADA)
         leida = self._en_bd()
+        congelada = leida.manifiesto_raiz
         self._sellar()
         leida.estado = Inspeccion.Estado.EN_PROGRESO
         leida.save()
-        self.assertEqual([a['raiz'] for a in self._en_bd().manifiestos_anteriores], [self.raiz])
+        self.assertEqual([a['raiz'] for a in self._en_bd().manifiestos_anteriores], [congelada])
 
     def test_save_con_update_fields_explicito_escribe_el_manifiesto(self):
         self._guardar_estado(Inspeccion.Estado.COMPLETADA)

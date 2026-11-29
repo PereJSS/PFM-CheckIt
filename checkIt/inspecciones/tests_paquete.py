@@ -36,7 +36,7 @@ from .services import merkle
 from .services.manifiesto import congelar_manifiesto, reabrir_manifiesto
 from .tests import _make_image
 from .services.verificador_paquete import datos_hoja, hojas_del_manifiesto
-from .tests_manifiesto_v2 import hoja_checklist, hoja_foto
+from .tests_manifiesto_v2 import _PLANTILLA, hoja_checklist, hoja_foto
 from .tests_sellos import _crear_tsa, _guardar_pem, _post_con_tsa
 
 PDF = b'%PDF-1.7 firmado'
@@ -70,10 +70,24 @@ def _foto(n):
 class _ConExpediente:
     """Inspección completada con `n` fotos selladas, manifiesto sellado y PDF de esa raíz."""
 
-    # Con 2, el manifiesto congelado se rehace en formato v2 (ADR-005) antes de sellarlo
+    # El completado genera v2 (ADR-005). Con 1 se rehace como un v1 antiguo y con 2 como un v2
+    # con datos sintéticos, antes de sellarlo; con None se sella tal como se generó
     version_manifiesto = 1
     # Solo en v2: si el manifiesto lleva la hoja del checklist
     con_checklist = True
+
+    def _pasar_a_v1(self):
+        # Desde la sesión 5 se genera v2: los manifiestos v1 antiguos se tienen que seguir leyendo
+        manifiesto = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
+        hojas = [{'evidencia': h['evidencia'], 'sha256': h['sha256']} for h in manifiesto['hojas'] if h['tipo'] == 'foto']
+        manifiesto = {**manifiesto, 'version': 1, 'hojas': hojas}
+        manifiesto['raiz'] = merkle.raiz([bytes.fromhex(h['sha256']) for h in hojas]).hex()
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
+            manifiesto=manifiesto, manifiesto_raiz=manifiesto['raiz'],
+        )
+
+    def _antes_de_congelar(self):
+        """Gancho para preparar la inspección (checklist, metadatos) antes del completado."""
 
     def _pasar_a_v2(self):
         manifiesto = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
@@ -93,9 +107,13 @@ class _ConExpediente:
         self.prop = Propiedad.objects.create(owner=self.admin, nombre='Piso Centro', direccion='Calle 1')
         self.inspeccion = Inspeccion.objects.create(propiedad=self.prop, operario=self.operario)
         self.fotos = [self._evidencia(_foto(i)) for i in range(n)]
+        self._antes_de_congelar()
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(estado=Inspeccion.Estado.COMPLETADA)
         congelar_manifiesto(self.inspeccion.pk)
-        if self.version_manifiesto == 2:
+        # None: el manifiesto tal como lo genera el completado, sin retocar
+        if self.version_manifiesto == 1:
+            self._pasar_a_v1()
+        elif self.version_manifiesto == 2:
             self._pasar_a_v2()
         raiz = Inspeccion.objects.values_list('manifiesto_raiz', flat=True).get(pk=self.inspeccion.pk)
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
@@ -205,6 +223,14 @@ class PaqueteContenidoTest(_ConExpediente, TestCase):
         self.assertIn(self.inspeccion.manifiesto_raiz, leeme)
         self.assertIn('DATOS PERSONALES', leeme)
         self.assertIn('Nadie la\n  certifica', leeme)
+
+    def test_v1_leeme_y_expediente_dicen_que_solo_se_sellan_las_fotos(self):
+        z = self._zip()
+        leeme = z.read('LEEME.txt').decode()
+        self.assertIn('solo se sellan las fotos', leeme)
+        self.assertNotIn('versión 2', leeme)
+        manifiesto = json.loads(z.read('expediente.json'))['manifiesto']
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (1, 2, 2))
 
     def test_leeme_dice_cualificado_solo_si_lo_es(self):
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(manifiesto_tsa_cualificada=True)
@@ -565,6 +591,114 @@ class PaqueteV2ContenidoTest(_ConExpediente, TestCase):
         self.inspeccion.refresh_from_db()
         with self.assertLogs('inspecciones.services.paquete', level='ERROR'), self.assertRaises(IntegridadRota):
             _construir(self.inspeccion)
+
+
+class PaqueteGeneradoV2Test(_ConPaqueteExtraido, TestCase):
+    """De punta a punta: el manifiesto que congela el completado (v2, con un checklist real)
+    viaja en el paquete y verificar.py lo da por bueno sin ningún retoque."""
+
+    version_manifiesto = None
+
+    def _antes_de_congelar(self):
+        from propiedades.models import PlantillaChecklist
+        from .models import PuntoInspeccion
+        from .services.checklist import instanciar_checklist
+        plantilla = PlantillaChecklist.objects.create(owner=self.admin, nombre='Piso', estructura=_PLANTILLA)
+        instanciar_checklist(self.inspeccion, plantilla)
+        self.horno = PuntoInspeccion.objects.get(inspeccion=self.inspeccion, texto='Horno')
+        PuntoInspeccion.objects.filter(pk=self.horno.pk).update(resultado='DANO', nota='Quemado')
+        Evidencia.objects.filter(pk=self.fotos[0].pk).update(
+            estancia='Cocina', punto=self.horno, capturada_en=timezone.now(),
+        )
+
+    def test_el_manifiesto_generado_es_v2(self):
+        self.assertEqual(self.inspeccion.manifiesto['version'], 2)
+        self.assertEqual([h['tipo'] for h in self.inspeccion.manifiesto['hojas']], ['foto', 'foto', 'checklist'])
+
+    def test_verificar_py_da_ok_con_el_checklist_sellado(self):
+        resultado = self._verificar()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
+        self.assertIn('RESULTADO: OK', resultado.stdout)
+        self.assertIn('versión 2', resultado.stdout)
+        self.assertIn('checklist sellado (hoja 2)', resultado.stdout)
+
+    def test_el_expediente_enseña_los_datos_reales_sellados(self):
+        from .services.checklist import checklist_canonico
+        with open(self._ruta('expediente.json')) as f:
+            expediente = json.load(f)
+        primera, segunda = expediente['evidencias']
+        self.assertTrue(primera['metadatos_sellados'])
+        self.assertEqual((primera['estancia'], primera['punto']), ('Cocina', self.horno.pk))
+        self.assertEqual(primera['descripcion'], self.fotos[0].descripcion)
+        self.assertIsNotNone(primera['capturada_en'])
+        self.assertEqual((segunda['estancia'], segunda['punto'], segunda['capturada_en']), (None, None, None))
+        checklist = {k: v for k, v in expediente['checklist'].items() if k not in ('sellado', 'nota')}
+        self.assertTrue(expediente['checklist']['sellado'])
+        self.assertEqual(checklist, checklist_canonico(self.inspeccion))
+
+    def test_leeme_explica_lo_sellado_en_v2(self):
+        with open(self._ruta('LEEME.txt'), encoding='utf-8') as f:
+            leeme = f.read()
+        self.assertIn('versión 2', leeme)
+        self.assertIn('estancia, descripción, punto del checklist y hora del dispositivo', leeme)
+        self.assertIn('última hoja', leeme)
+        # Sellar prueba que no cambió, no que sea cierto
+        self.assertIn('no que sea cierto', leeme)
+        self.assertNotIn('solo se sellan las fotos', leeme)
+        self.assertNotIn('fuera del manifiesto sellado', leeme)
+        # El manifiesto también lleva datos personales
+        self.assertIn('manifiesto/manifiesto.json también', leeme)
+
+    def test_expediente_cuenta_fotos_y_hojas_por_separado(self):
+        with open(self._ruta('expediente.json')) as f:
+            manifiesto = json.load(f)['manifiesto']
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (2, 2, 3))
+
+    def test_un_dato_declarado_cambiado_en_la_bd_ya_no_es_lo_sellado(self):
+        # El paquete enseña lo sellado: retocar la BD después no cambia lo que se prueba
+        Evidencia.objects.filter(pk=self.fotos[0].pk).update(estancia='Baño')
+        with open(self._ruta('expediente.json')) as f:
+            antes = json.load(f)['evidencias'][0]['estancia']
+        expediente = json.loads(_abrir(_construir(self.inspeccion)).read('expediente.json'))
+        self.assertEqual((antes, expediente['evidencias'][0]['estancia']), ('Cocina', 'Cocina'))
+
+
+class PaqueteReabiertoV2Test(_ConPaqueteExtraido, TestCase):
+    """Completar, reabrir y volver a completar con v2: el manifiesto archivado (sellado) y
+    el vigente viajan en el paquete y verificar.py da OK."""
+
+    version_manifiesto = None
+
+    def setUp(self):
+        self._crear_expediente(self.fotos_por_crear)
+        self.primera = self.inspeccion.manifiesto_raiz
+        reabrir_manifiesto(self.inspeccion.pk)
+        congelar_manifiesto(self.inspeccion.pk)
+        raiz = Inspeccion.objects.values_list('manifiesto_raiz', flat=True).get(pk=self.inspeccion.pk)
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
+            manifiesto_tsa_token=_sellar(raiz), manifiesto_tsa_timestamp=timezone.now(),
+            manifiesto_tsa_url='https://tsa.example/tsr', manifiesto_tsa_verificado=True,
+            pdf_estado=Inspeccion.PdfEstado.LISTO, pdf_manifiesto_raiz=raiz,
+            pdf_ruta=default_storage.save('informes/paquete2.pdf', ContentFile(PDF)),
+        )
+        self.inspeccion.refresh_from_db()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        _abrir(_construir(self.inspeccion)).extractall(self.dir.name)
+
+    def test_el_archivado_es_v2_y_la_raiz_nueva_es_otra(self):
+        archivado = self.inspeccion.manifiestos_anteriores[-1]
+        self.assertEqual(archivado['raiz'], self.primera)
+        self.assertEqual(archivado['manifiesto']['version'], 2)
+        # Sales nuevas: mismas fotos, otra raíz
+        self.assertNotEqual(self.inspeccion.manifiesto_raiz, self.primera)
+
+    def test_verificar_py_da_ok_con_el_anterior_v2(self):
+        resultado = self._verificar()
+        self.assertEqual(resultado.returncode, 0, resultado.stdout + resultado.stderr)
+        self.assertIn('RESULTADO: OK', resultado.stdout)
+        with open(self._ruta('manifiestos_anteriores/01_manifiesto.json')) as f:
+            self.assertEqual(json.load(f)['manifiesto']['version'], 2)
 
 
 class PaqueteVerificadorTamañosTest(TestCase):

@@ -1,7 +1,8 @@
 """Checklist de cada inspección (#19): copia fija de la plantilla y reglas de completado.
 
 La copia se hace al crear la inspección (admin o webhook del PMS), dentro de la misma
-transacción. El checklist queda fuera del manifiesto sellado: lo declara el operario.
+transacción. Lo declara el operario y, desde el manifiesto v2 (ADR-005), se sella en la
+última hoja del manifiesto al completar la inspección.
 """
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
@@ -120,8 +121,8 @@ def _recuento(inspeccion_id):
 
 
 def checklist_canonico(inspeccion):
-    """El checklist como JSON determinista (orden fijo), para el expediente, el webhook y
-    un futuro manifiesto v2. None si no hay checklist."""
+    """El checklist como JSON determinista (orden fijo), para la hoja del checklist del
+    manifiesto v2, el expediente y el webhook. None si no hay checklist."""
     checklist = (
         ChecklistInspeccion.objects.filter(inspeccion=inspeccion)
         .prefetch_related(Prefetch(

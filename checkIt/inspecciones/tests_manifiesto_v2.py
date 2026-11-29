@@ -4,9 +4,16 @@ verificar.py. Las hojas v2 sellan la foto junto con sus metadatos (con sal) y un
 final con el checklist; v1 sigue siendo solo el hash de cada foto.
 """
 import hashlib
+import re
+from datetime import datetime, timezone
+from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
+from propiedades.models import PlantillaChecklist, Propiedad
+from users.models import User
+
+from .models import Evidencia, Inspeccion, PuntoInspeccion
 from .services import merkle
 from .services.verificador_paquete import (
     MAX_BYTES_HOJA,
@@ -195,3 +202,215 @@ class HojasDelManifiestoTest(SimpleTestCase):
     def test_hojas_que_no_son_una_lista(self):
         with self.assertRaises(ValueError):
             hojas_del_manifiesto({'version': 2, 'hojas': {'0': hoja_foto()}})
+
+
+# Generación (sesión 5): lo que se congela al completar es v2
+_PLANTILLA = {'estancias': [
+    {'nombre': 'Cocina', 'puntos': [{'texto': 'Encimera'}, {'texto': 'Horno', 'requiere_foto': True}]},
+]}
+_SAL_HEX = re.compile(r'^[0-9a-f]{32}$')
+
+
+class GenerarV2Test(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(username='admin_v2', password='x', role=User.Role.ADMIN)
+        prop = Propiedad.objects.create(owner=self.admin, nombre='Prop', direccion='C1')
+        self.insp = Inspeccion.objects.create(propiedad=prop)
+
+    def _evidencia(self, sha256, **campos):
+        return Evidencia.objects.create(inspeccion=self.insp, foto='evidencias/x.jpg', hash_sha256=sha256, **campos)
+
+    def _checklist(self):
+        from .services.checklist import instanciar_checklist
+        plantilla = PlantillaChecklist.objects.create(owner=self.admin, nombre='Piso', estructura=_PLANTILLA)
+        instanciar_checklist(self.insp, plantilla)
+        return PuntoInspeccion.objects.get(inspeccion=self.insp, texto='Horno')
+
+    def _construir(self):
+        from .services.manifiesto import construir_manifiesto
+        return construir_manifiesto(self.insp)
+
+    def test_cada_foto_sella_sus_metadatos_tal_cual_estan(self):
+        e1 = self._evidencia(
+            FOTO, estancia='Cocina', descripcion='Horno sucio',
+            capturada_en=datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc),
+        )
+        # Lo vacío se sella como None, sin normalizar a ''
+        e2 = self._evidencia(FOTO_2)
+        m = self._construir()
+        self.assertEqual(m['version'], 2)
+        self.assertEqual((m['inspeccion'], m['algoritmo'], m['arbol']), (self.insp.pk, 'sha256', 'RFC6962-SHA256'))
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'foto'])
+        for hoja, ev, sha256 in ((m['hojas'][0], e1, FOTO), (m['hojas'][1], e2, FOTO_2)):
+            self.assertEqual(set(hoja), {'tipo', 'evidencia', 'sha256', 'metadatos'})
+            self.assertEqual((hoja['evidencia'], hoja['sha256']), (ev.pk, sha256))
+            self.assertRegex(hoja['metadatos'].pop('sal'), _SAL_HEX)
+        self.assertEqual(m['hojas'][0]['metadatos'], {
+            'evidencia': e1.pk, 'estancia': 'Cocina', 'descripcion': 'Horno sucio', 'punto': None,
+            'capturada_en': '2026-11-27T10:00:00+00:00',
+        })
+        self.assertEqual(m['hojas'][1]['metadatos'], {
+            'evidencia': e2.pk, 'estancia': None, 'descripcion': None, 'punto': None, 'capturada_en': None,
+        })
+
+    def test_la_raiz_es_la_de_las_hojas_v2(self):
+        self._evidencia(FOTO, estancia='Cocina')
+        self._evidencia(FOTO_2)
+        m = self._construir()
+        self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
+        # Y no la de v1 (solo los hashes de las fotos)
+        self.assertNotEqual(m['raiz'], merkle.raiz([bytes.fromhex(FOTO), bytes.fromhex(FOTO_2)]).hex())
+
+    def test_cada_hoja_lleva_su_propia_sal_de_secrets(self):
+        self._checklist()
+        self._evidencia(FOTO)
+        self._evidencia(FOTO_2)
+        with patch('inspecciones.services.manifiesto.secrets.token_hex',
+                   side_effect=['aa' * 16, 'bb' * 16, 'cc' * 16]) as token_hex:
+            m = self._construir()
+        self.assertEqual(
+            [m['hojas'][0]['metadatos']['sal'], m['hojas'][1]['metadatos']['sal'], m['hojas'][2]['sal']],
+            ['aa' * 16, 'bb' * 16, 'cc' * 16],
+        )
+        token_hex.assert_called_with(16)
+        self.assertEqual(token_hex.call_count, 3)
+
+    def test_sales_reales_distintas(self):
+        self._checklist()
+        self._evidencia(FOTO)
+        self._evidencia(FOTO_2)
+        m = self._construir()
+        sales = [m['hojas'][0]['metadatos']['sal'], m['hojas'][1]['metadatos']['sal'], m['hojas'][2]['sal']]
+        for sal in sales:
+            self.assertRegex(sal, _SAL_HEX)
+        self.assertEqual(len(set(sales)), 3)
+
+    def test_el_checklist_va_sellado_en_la_ultima_hoja(self):
+        from .services.checklist import checklist_canonico
+        horno = self._checklist()
+        PuntoInspeccion.objects.filter(pk=horno.pk).update(resultado='DANO', nota='Quemado')
+        ev = self._evidencia(FOTO, punto=horno)
+        m = self._construir()
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'checklist'])
+        self.assertEqual(m['hojas'][0]['metadatos']['punto'], horno.pk)
+        ultima = m['hojas'][-1]
+        self.assertEqual(set(ultima), {'tipo', 'checklist', 'sal'})
+        self.assertRegex(ultima['sal'], _SAL_HEX)
+        self.assertEqual(ultima['checklist'], checklist_canonico(self.insp))
+        self.assertEqual(ultima['checklist']['estancias'][0]['puntos'][1]['evidencias'], [ev.pk])
+        self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
+
+    def test_sin_checklist_no_hay_hoja_de_checklist(self):
+        self._evidencia(FOTO)
+        self.assertEqual([h['tipo'] for h in self._construir()['hojas']], ['foto'])
+
+    def test_checklist_sin_fotos_tambien_se_sella(self):
+        self._checklist()
+        m = self._construir()
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['checklist'])
+        self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
+
+    def test_cada_dato_declarado_cambia_la_raiz(self):
+        # Con la sal fija, solo puede cambiar la raíz el dato que cambia
+        horno = self._checklist()
+        encimera = PuntoInspeccion.objects.get(inspeccion=self.insp, texto='Encimera')
+        ev = self._evidencia(FOTO, estancia='Cocina', descripcion='Bien', punto=horno,
+                             capturada_en=datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc))
+        cambios = (
+            (Evidencia, ev.pk, {'estancia': 'Baño'}),
+            (Evidencia, ev.pk, {'descripcion': 'Mal'}),
+            (Evidencia, ev.pk, {'punto': encimera}),
+            (Evidencia, ev.pk, {'capturada_en': datetime(2026, 11, 27, 11, 0, tzinfo=timezone.utc)}),
+            (PuntoInspeccion, horno.pk, {'resultado': 'DANO'}),
+            (PuntoInspeccion, horno.pk, {'nota': 'Quemado'}),
+        )
+        with patch('inspecciones.services.manifiesto.secrets.token_hex', return_value='ab' * 16):
+            base = self._construir()['raiz']
+            for modelo, pk, cambio in cambios:
+                with self.subTest(cambio=cambio):
+                    antes = modelo.objects.filter(pk=pk).values(*cambio).get()
+                    modelo.objects.filter(pk=pk).update(**cambio)
+                    try:
+                        self.assertNotEqual(self._construir()['raiz'], base)
+                    finally:
+                        # Aunque falle, el siguiente subtest parte del estado inicial
+                        modelo.objects.filter(pk=pk).update(**antes)
+                    self.assertEqual(self._construir()['raiz'], base)
+
+    def test_congelar_guarda_el_v2(self):
+        from .services.manifiesto import congelar_manifiesto
+        self._checklist()
+        self._evidencia(FOTO, estancia='Cocina')
+        Inspeccion.objects.filter(pk=self.insp.pk).update(estado=Inspeccion.Estado.COMPLETADA)
+        congelar_manifiesto(self.insp.pk)
+        self.insp.refresh_from_db()
+        m = self.insp.manifiesto
+        self.assertEqual(m['version'], 2)
+        self.assertEqual(self.insp.manifiesto_raiz, m['raiz'])
+        self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
+        # Congelado: un cambio posterior no lo recalcula
+        Evidencia.objects.filter(inspeccion=self.insp).update(estancia='Baño')
+        congelar_manifiesto(self.insp.pk)
+        self.insp.refresh_from_db()
+        self.assertEqual(self.insp.manifiesto, m)
+
+    def _completar_y_congelar(self):
+        from .services.manifiesto import congelar_manifiesto
+        Inspeccion.objects.filter(pk=self.insp.pk).update(estado=Inspeccion.Estado.COMPLETADA)
+        congelar_manifiesto(self.insp.pk)
+        self.insp.refresh_from_db()
+
+    def test_leer_manifiesto_valida_con_la_referencia(self):
+        from .services.manifiesto import leer_manifiesto
+        self._checklist()
+        self._evidencia(FOTO)
+        self._evidencia(FOTO_2)
+        self.assertEqual(leer_manifiesto(self._construir()), (2, 2))
+        v1 = {'hojas': [{'evidencia': 1, 'sha256': FOTO}, {'evidencia': 2, 'sha256': FOTO_2}]}
+        self.assertEqual(leer_manifiesto(v1), (1, 2))
+        for ilegible in (None, ['no', 'dict'], {'version': 3, 'hojas': []}, {'hojas': 'x'},
+                         manifiesto_v2([{'tipo': 'foto', 'evidencia': 1, 'sha256': FOTO}])):
+            with self.subTest(ilegible=ilegible):
+                self.assertEqual(leer_manifiesto(ilegible), (None, None))
+
+    def test_diferencias_con_lo_sellado(self):
+        from .services.manifiesto import diferencias_con_lo_sellado
+        horno = self._checklist()
+        ev = self._evidencia(FOTO, estancia='Cocina')
+        self._completar_y_congelar()
+        self.assertEqual(diferencias_con_lo_sellado(self.insp), [])
+        Evidencia.objects.filter(pk=ev.pk).update(estancia='Baño', descripcion='Otra')
+        PuntoInspeccion.objects.filter(pk=horno.pk).update(nota='Retocada')
+        self.assertEqual(diferencias_con_lo_sellado(self.insp), [
+            f'estancia, descripcion de la evidencia {ev.pk}', 'el checklist',
+        ])
+
+    def test_reabrir_un_v2_archiva_lo_sellado_sin_copia_de_la_bd(self):
+        from .services.manifiesto import reabrir_manifiesto
+        self._checklist()
+        self._evidencia(FOTO, estancia='Cocina')
+        self._completar_y_congelar()
+        sellado = self.insp.manifiesto
+        Inspeccion.objects.filter(pk=self.insp.pk).update(manifiesto_tsa_token=b'tok')
+        reabrir_manifiesto(self.insp.pk)
+        self.insp.refresh_from_db()
+        archivado = self.insp.manifiestos_anteriores[-1]
+        self.assertEqual(archivado['manifiesto'], sellado)
+        self.assertEqual([h['tipo'] for h in archivado['manifiesto']['hojas']], ['foto', 'checklist'])
+        self.assertEqual(archivado['raiz'], merkle.raiz(hojas_del_manifiesto(archivado['manifiesto'])).hex())
+        # El checklist sellado ya va dentro: una copia de la BD podría contradecirlo
+        self.assertNotIn('checklist', archivado)
+
+    def test_sellar_sin_manifiesto_que_no_cabe_no_bloquea_la_cola(self):
+        from .services.manifiesto import sellar_manifiesto
+        self._evidencia(FOTO, descripcion='x' * 200)
+        Inspeccion.objects.filter(pk=self.insp.pk).update(estado=Inspeccion.Estado.COMPLETADA)
+        with patch('inspecciones.services.verificador_paquete.MAX_BYTES_HOJA', 100), \
+                patch('inspecciones.services.manifiesto.solicitar_sello_tiempo') as tsa, \
+                self.assertLogs('inspecciones.services.manifiesto', level='ERROR'):
+            self.assertFalse(sellar_manifiesto(self.insp.pk))
+        tsa.assert_not_called()
+        self.insp.refresh_from_db()
+        self.assertIsNone(self.insp.manifiesto_raiz)
+        # Anotado: rota en la cola del re-sellado en vez de encabezarla siempre
+        self.assertIsNotNone(self.insp.manifiesto_tsa_ultimo_intento)

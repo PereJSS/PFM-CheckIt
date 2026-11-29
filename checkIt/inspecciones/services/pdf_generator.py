@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import unicodedata
 from urllib.parse import urlparse
@@ -19,7 +20,9 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ..models import caracter_prohibido_en_descripcion
+from ..models import Inspeccion, caracter_prohibido_en_descripcion
+
+logger = logging.getLogger(__name__)
 
 # ── Paleta ──────────────────────────────────────────────────────────────────
 PRIMARY = colors.HexColor('#1a3a5c')
@@ -120,17 +123,64 @@ def _nota_para_tabla(texto):
     return _descripcion_para_acta(' / '.join(linea for linea in lineas if linea))
 
 
+def _estado_sellado(inspeccion):
+    """(versión, fotos selladas, diferencias con la BD) del manifiesto congelado. Versión
+    None: no hay manifiesto o no se puede interpretar, y entonces el acta no afirma nada
+    sellado."""
+    from .manifiesto import diferencias_con_lo_sellado, leer_manifiesto
+
+    if not inspeccion.manifiesto_raiz:
+        return None, None, []
+    version, fotos = leer_manifiesto(inspeccion.manifiesto)
+    if version is None:
+        logger.error('Acta de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion.pk)
+        return None, None, []
+    diferencias = diferencias_con_lo_sellado(inspeccion) if version == 2 else []
+    if diferencias:
+        logger.error(
+            'Acta de la inspección %s: la BD ya no coincide con lo sellado (%s)',
+            inspeccion.pk, '; '.join(diferencias),
+        )
+    return version, fotos, diferencias
+
+
+def _checklist_sellado(inspeccion):
+    """Si el manifiesto congelado (v2, legible) lleva el checklist en su última hoja."""
+    from .verificador_paquete import hoja_de_checklist
+
+    version, _, _ = _estado_sellado(inspeccion)
+    return version == 2 and hoja_de_checklist(inspeccion.manifiesto) is not None
+
+
 def _seccion_checklist(inspeccion, s, numeros):
     """Checklist de la inspección (#19). `numeros`: id de evidencia → su número en el acta.
 
-    Declarado por el operario y fuera del manifiesto sellado, como la estancia y la
-    descripción; lo cubre la firma del informe."""
+    Lo declara el operario. Con el manifiesto v2 va sellado en su última hoja; con un
+    manifiesto v1, solo lo cubre la firma del informe."""
     from .checklist import checklist_canonico, resumen
 
     datos = checklist_canonico(inspeccion)
     if datos is None:
         return []
     r = resumen(inspeccion.pk)
+    version, _, diferencias = _estado_sellado(inspeccion)
+    if not inspeccion.manifiesto_raiz:
+        if inspeccion.estado == Inspeccion.Estado.COMPLETADA:
+            alcance = 'Declarado por el operario: el manifiesto aún no se ha congelado, así que no está sellado.'
+        else:
+            alcance = 'Declarado por el operario: se sella con el manifiesto al completar la inspección.'
+    elif version is None:
+        alcance = ('Declarado por el operario. El manifiesto guardado no se puede interpretar: '
+                   'este informe no afirma que esté sellado.')
+    elif any(d.startswith('el checklist') for d in diferencias):
+        alcance = ('<b>Atención: el checklist actual no coincide con el sellado al completar.</b> '
+                   'Lo sellado está en el paquete probatorio.')
+    elif _checklist_sellado(inspeccion):
+        alcance = ('Declarado por el operario y sellado en la última hoja del manifiesto: '
+                   'cambiarlo después cambiaría la raíz.')
+    else:
+        alcance = ('Declarado por el operario: no forma parte del manifiesto sellado; queda cubierto '
+                   'por la firma de este informe.')
     flowables = [
         Paragraph('Checklist', s['h2']),
         Paragraph(
@@ -139,11 +189,7 @@ def _seccion_checklist(inspeccion, s, numeros):
             f"{r['no_aplica']} no aplica, {r['sin_marcar']} sin marcar.",
             s['value'],
         ),
-        Paragraph(
-            'Declarado por el operario: no forma parte del manifiesto sellado; queda cubierto por '
-            'la firma de este informe. «Fotos» remite a la numeración de las evidencias.',
-            s['small'],
-        ),
+        Paragraph(f'{alcance} «Fotos» remite a la numeración de las evidencias.', s['small']),
     ]
     ancho = PAGE_W - 2 * MARGIN
     for estancia in datos['estancias']:
@@ -174,7 +220,7 @@ def _seccion_checklist(inspeccion, s, numeros):
 
 def _texto_evidencia(ev):
     """Estancia y descripción de una foto. Las escribe el operario: se escapan, porque
-    Paragraph interpreta marcado, y se dice que la estancia no está sellada."""
+    Paragraph interpreta marcado, y se dice que las declara el operario."""
     descripcion = _descripcion_para_acta(ev.descripcion) or 'Sin descripción'
     if ev.punto_id:
         punto = ev.punto
@@ -219,7 +265,8 @@ def _seccion_manifiesto(inspeccion, s):
         ))
         return flowables
 
-    num_hojas = len((inspeccion.manifiesto or {}).get('hojas', []))
+    # En v2 la hoja del checklist no es una evidencia: se cuentan solo las fotos
+    version, num_fotos, diferencias = _estado_sellado(inspeccion)
     if inspeccion.manifiesto_tsa_token:
         ts = inspeccion.manifiesto_tsa_timestamp
         ts_str = ts.strftime('%d/%m/%Y %H:%M:%S UTC') if ts else '—'
@@ -231,18 +278,49 @@ def _seccion_manifiesto(inspeccion, s):
     else:
         sello = 'Sello pendiente: la TSA no respondió; se reintenta automáticamente.'
     filas = [
-        ['Evidencias incluidas', str(num_hojas)],
+        ['Evidencias incluidas', str(num_fotos) if version else '—'],
+        ['Versión del manifiesto', str(version) if version else '—'],
+    ]
+    if _checklist_sellado(inspeccion):
+        filas.append(['Checklist', Paragraph('Sellado en la última hoja del manifiesto', s['small'])])
+    filas += [
         ['Raíz SHA-256', Paragraph(inspeccion.manifiesto_raiz, s['small'])],
         ['Sello RFC 3161', Paragraph(sello, s['small'])],
         ['Clave de verificación', Paragraph(inspeccion.clave_verificacion, s['small'])],
     ]
     flowables.append(_kv_table(filas, col_widths=[4.5 * cm, PAGE_W - 2 * MARGIN - 4.5 * cm]))
     flowables.append(Spacer(1, 0.2 * cm))
+    if version is None:
+        alcance = (
+            '<b>El manifiesto guardado no se puede interpretar:</b> este informe no puede afirmar '
+            'qué cubre el sello. Hay que revisarlo antes de usar el informe como prueba.'
+        )
+    elif version == 2:
+        alcance = (
+            'La raíz resume, en el orden en que se registraron, el hash de cada foto junto con lo que '
+            'declaró el operario (estancia, descripción, punto del checklist y hora del dispositivo) '
+            'y, si hay checklist, el checklist en la última hoja: cambiar, añadir o quitar una foto o '
+            'cualquiera de esos datos cambia la raíz. El sello prueba que esos datos no han cambiado '
+            'desde entonces, no que sean ciertos; la hora del dispositivo sigue sin estar certificada.'
+        )
+    else:
+        alcance = (
+            'La raíz resume los hashes de todas las evidencias en el orden en que se registraron: '
+            'cambiar, añadir o quitar una foto cambia la raíz. En este manifiesto solo se sellan las '
+            'fotos: la estancia, la descripción, la hora del dispositivo y el checklist quedan '
+            'cubiertos por la firma de este informe.'
+        )
+    if diferencias:
+        flowables.append(Paragraph(
+            '<b>Atención: lo que hay ahora en CheckIt ya no coincide con lo sellado</b> '
+            f'({escape("; ".join(diferencias))}). Este informe muestra los datos actuales; los '
+            'sellados están en el paquete probatorio, que verificar.py comprueba.',
+            s['small'],
+        ))
     flowables.append(Paragraph(
-        'La raíz resume los hashes de todas las evidencias en el orden en que se registraron: '
-        'cambiar, añadir o quitar una foto cambia la raíz. Cada foto se puede comprobar por '
-        'separado con su prueba de inclusión, que se obtiene con la foto y la clave de verificación: '
-        'quien tenga este informe y la foto puede consultarla.',
+        f'{alcance} Cada foto se puede comprobar por separado con su prueba de inclusión, que se '
+        'obtiene con la foto y la clave de verificación: quien tenga este informe y la foto puede '
+        'consultarla.',
         s['small'],
     ))
     return flowables

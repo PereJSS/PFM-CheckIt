@@ -164,7 +164,8 @@ class Evidencia(models.Model):
     inspeccion = models.ForeignKey(Inspeccion, on_delete=models.CASCADE, related_name="evidencias")
     foto = models.ImageField(upload_to=ruta_evidencia)
     descripcion = models.TextField(blank=True, null=True, validators=[validar_descripcion])
-    # La declara el operario y queda fuera del manifiesto sellado, como la descripción.
+    # La declara el operario. Desde el manifiesto v2 (ADR-005) va sellada con la foto, como
+    # la descripción, el punto y capturada_en; en los manifiestos v1 quedó fuera del sello.
     # Nullable: las fotos anteriores no la tienen, y las instancias viejas del deploy
     # insertan sin conocer la columna
     estancia = models.CharField(max_length=ESTANCIA_MAX, blank=True, null=True)
@@ -220,8 +221,8 @@ class Evidencia(models.Model):
 
 # ── Checklist de la inspección (#19) ───────────────────────────────────────
 # Copia fija de la plantilla al crear la inspección: editar o borrar la plantilla no la
-# cambia. Va en tablas propias (no en Inspeccion) y queda fuera del manifiesto sellado,
-# como la estancia y la descripción: sale en el acta firmada y en el paquete.
+# cambia. Va en tablas propias (no en Inspeccion). Desde el manifiesto v2 (ADR-005) se sella
+# en su última hoja al completar; en los v1 quedó fuera. Sale en el acta firmada y en el paquete.
 
 class ChecklistInspeccion(models.Model):
     inspeccion = models.OneToOneField(Inspeccion, on_delete=models.CASCADE, related_name='checklist')

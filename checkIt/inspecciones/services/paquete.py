@@ -295,7 +295,10 @@ def _expediente(inspeccion, fichas, anteriores, certificados, avisos):
             'archivo': 'manifiesto/manifiesto.json',
             'sello': 'manifiesto/raiz.tst',
             'raiz': inspeccion.manifiesto_raiz,
+            'version': version_de(inspeccion.manifiesto),
+            # En v2 la hoja del checklist no es una evidencia: hojas y evidencias pueden diferir
             'hojas': len(inspeccion.manifiesto['hojas']),
+            'evidencias': len(fichas),
             'tsa_url': url_segura(inspeccion.manifiesto_tsa_url),
             'tsa_timestamp': _iso(inspeccion.manifiesto_tsa_timestamp),
             'tsa_cualificada': inspeccion.manifiesto_tsa_cualificada,
@@ -331,6 +334,66 @@ def _script_sellos(inspeccion, fichas, certificados):
     return '\n'.join(lineas) + '\n'
 
 
+# Lo que cambia en el LEEME según la versión del manifiesto (ADR-005)
+_TEXTOS_LEEME = {
+    1: {
+        'manifiesto': (
+            '- manifiesto/manifiesto.json: la lista ordenada de los hashes SHA-256 de las fotos,\n'
+            '  congelada al completar la inspección, y su raíz Merkle (árbol RFC 6962).'
+        ),
+        'expediente': (
+            '- expediente.json: el resumen de todo lo anterior y, si la inspección tiene checklist,\n'
+            '  sus puntos y resultados (declarados por el operario, fuera del manifiesto sellado).'
+        ),
+        'verificar': '- verificar.py: comprueba hashes, árbol, pruebas de inclusión y la huella de cada sello.',
+        'demuestra': (
+            'Cada foto tiene un hash SHA-256. Ese hash es una hoja del manifiesto, y su prueba de\n'
+            'inclusión lleva hasta la raíz {raiz}.\n'
+            'La TSA selló esa raíz en una fecha concreta, así que ninguna foto se pudo cambiar,\n'
+            'añadir ni quitar después de esa fecha sin que la verificación falle.\n'
+            'En este manifiesto solo se sellan las fotos: la estancia, la descripción, la hora del\n'
+            'dispositivo y el checklist los cubre la firma del informe.'
+        ),
+        'hora': '',
+        'datos': '',
+    },
+    2: {
+        'manifiesto': (
+            '- manifiesto/manifiesto.json: el manifiesto (versión 2), congelado al completar la\n'
+            '  inspección. Por cada foto, su hash SHA-256 y lo que declaró el operario (estancia,\n'
+            '  descripción, punto del checklist y hora del dispositivo) con una sal aleatoria; si hay\n'
+            '  checklist, una última hoja con él. Y su raíz Merkle (árbol RFC 6962).'
+        ),
+        'expediente': (
+            '- expediente.json: el resumen de todo lo anterior. Los datos de cada foto y, si la\n'
+            '  inspección tiene checklist, sus puntos y resultados son los sellados en el manifiesto.'
+        ),
+        'verificar': (
+            '- verificar.py: comprueba hashes, árbol, pruebas de inclusión y la huella de cada sello,\n'
+            '  y que los datos y el checklist de expediente.json son los sellados.'
+        ),
+        'demuestra': (
+            'Cada foto tiene un hash SHA-256. Su hoja del manifiesto une ese hash con el de sus datos\n'
+            'declarados (estancia, descripción, punto del checklist y hora del dispositivo, con su\n'
+            'sal), y su prueba de inclusión lleva hasta la raíz {raiz}.\n'
+            'Si hay checklist, va sellado en la última hoja.\n'
+            'La TSA selló esa raíz en una fecha concreta, así que ninguna foto, ningún dato declarado\n'
+            'ni el checklist se pudieron cambiar, añadir ni quitar después de esa fecha sin que la\n'
+            'verificación falle.\n'
+            'Sellar un dato prueba que no ha cambiado desde entonces, no que sea cierto: lo declaró\n'
+            'el operario.'
+        ),
+        'hora': (
+            '\n  En la versión 2 queda sellada: prueba que no se cambió después, no que sea correcta.'
+        ),
+        'datos': (
+            '\nmanifiesto/manifiesto.json también contiene la estancia y la descripción de cada foto\n'
+            'y el checklist.'
+        ),
+    },
+}
+
+
 def _leeme(inspeccion, fichas, certificados):
     raiz = inspeccion.manifiesto_raiz
     tsa = url_segura(inspeccion.manifiesto_tsa_url) or 'TSA no registrada'
@@ -343,6 +406,7 @@ def _leeme(inspeccion, fichas, certificados):
     sin_cert = '' if certificados else (
         '   El paquete no incluye el certificado de la TSA: descárgalo de la web del prestador.\n'
     )
+    textos = _TEXTOS_LEEME[version_de(inspeccion.manifiesto)]
     return f"""PAQUETE PROBATORIO DE CHECKIT
 Inspección {inspeccion.pk} · {inspeccion.propiedad.nombre} ({inspeccion.propiedad.direccion})
 Generado el {timezone.now().strftime('%Y-%m-%d %H:%M %Z')}
@@ -353,29 +417,24 @@ QUÉ CONTIENE
 - informe_firmado.pdf: el acta de la inspección, firmada (PAdES con sello de tiempo).
 - evidencias/: cada foto tal como se subió, su sello de tiempo (.tst) si lo tiene y
   su prueba de inclusión en el manifiesto (.prueba.json).
-- manifiesto/manifiesto.json: la lista ordenada de los hashes SHA-256 de las fotos,
-  congelada al completar la inspección, y su raíz Merkle (árbol RFC 6962).
+{textos['manifiesto']}
 - manifiesto/raiz.tst: el sello de tiempo RFC 3161 de esa raíz.
 - manifiestos_anteriores/: los manifiestos sellados antes de reabrir la inspección, si los hubo.
-- expediente.json: el resumen de todo lo anterior y, si la inspección tiene checklist,
-  sus puntos y resultados (declarados por el operario, fuera del manifiesto sellado).
+{textos['expediente']}
 - SHA256SUMS: el hash de cada archivo del paquete.
-- verificar.py: comprueba hashes, árbol, pruebas de inclusión y la huella de cada sello.
+{textos['verificar']}
 - verificar_sellos.sh: un comando de openssl por cada sello de tiempo del paquete.
 - certificados_tsa/: los certificados de la TSA, si estaban configurados.
 
 QUÉ DEMUESTRA
-Cada foto tiene un hash SHA-256. Ese hash es una hoja del manifiesto, y su prueba de
-inclusión lleva hasta la raíz {raiz}.
-La TSA selló esa raíz en una fecha concreta, así que ninguna foto se pudo cambiar,
-añadir ni quitar después de esa fecha sin que la verificación falle.
+{textos['demuestra'].replace('{raiz}', raiz)}
 
 Las horas de cada foto (expediente.json) no valen lo mismo:
 - tsa_timestamp: la da la TSA. Prueba que la foto ya existía a esa hora.
 - fecha_captura: la hora en que el servidor de CheckIt recibió la foto.
 - capturada_en: la hora que declara el dispositivo al hacer la foto. Nadie la
   certifica: el reloj del móvil puede estar mal o haberse cambiado. Solo es creíble
-  si es anterior a las otras dos y no muy lejana.
+  si es anterior a las otras dos y no muy lejana.{textos['hora']}
 
 CÓMO VERIFICARLO
 El paso decisivo es el 2: la firma de la TSA sobre la raíz no la puede rehacer quien
@@ -404,7 +463,7 @@ haya manipulado el paquete. Los demás pasos atan cada foto a esa raíz.
 DATOS PERSONALES
 El paquete contiene el nombre del operario, la dirección de la vivienda, las
 descripciones de las fotos y las fotos tal como se tomaron, con sus metadatos (EXIF,
-que pueden incluir la ubicación). Trátalo según la normativa de protección de datos.
+que pueden incluir la ubicación).{textos['datos']} Trátalo según la normativa de protección de datos.
 """
 
 

@@ -291,11 +291,15 @@ def _testigo_manifiesto(inspeccion_id):
         return None
     manifiesto = fila['manifiesto'] if isinstance(fila['manifiesto'], dict) else {}
     hojas = manifiesto.get('hojas')
+    version, evidencias = _version_y_evidencias(inspeccion_id, fila['manifiesto'])
     sellado = fila['manifiesto_tsa_timestamp']
     token = fila['manifiesto_tsa_token']
     return {
         'raiz': fila['manifiesto_raiz'],
+        'version': version,
         'hojas': len(hojas) if isinstance(hojas, list) else None,
+        # En v2 la hoja del checklist no es una evidencia (ADR-005)
+        'evidencias': evidencias,
         # El token RFC 3161 deja al PMS verificar el sello sin fiarse de CheckIt (openssl ts -verify)
         'tsa_token': base64.b64encode(bytes(token)).decode('ascii') if token else None,
         'tsa_timestamp': sellado.isoformat() if sellado else None,
@@ -304,6 +308,17 @@ def _testigo_manifiesto(inspeccion_id):
         'tsa_verificado': fila['manifiesto_tsa_verificado'],
         'raiz_anterior': _raiz_anterior(inspeccion_id, fila['manifiestos_anteriores']),
     }
+
+
+def _version_y_evidencias(inspeccion_id, manifiesto):
+    """Versión del manifiesto y número de fotos selladas; (None, None) si no se puede leer.
+    Solo cuenta: los metadatos sellados y las sales no salen hacia el PMS."""
+    from inspecciones.services.manifiesto import leer_manifiesto
+
+    version, fotos = leer_manifiesto(manifiesto)
+    if version is None:
+        logger.error('Webhook de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion_id)
+    return version, fotos
 
 
 def _raiz_anterior(inspeccion_id, anteriores):
