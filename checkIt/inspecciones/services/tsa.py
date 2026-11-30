@@ -282,6 +282,9 @@ def solicitar_sello_tiempo(evidencia_hash, perfil=PERFIL_EVIDENCIAS):
         timestamp = None
         try:
             timestamp = rfc3161ng.get_timestamp(tsa_token)
+            # genTime es UTC (RFC 3161) y rfc3161ng lo devuelve sin zona
+            if timestamp is not None and timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=dt_timezone.utc)
         except Exception as parse_err:
             logger.warning("TSA token sin timestamp parseable: %s", parse_err)
 

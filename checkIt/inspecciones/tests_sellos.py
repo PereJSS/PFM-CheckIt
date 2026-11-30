@@ -145,6 +145,13 @@ class TSAVerificadaTest(TestCase):
         self.assertIsNotNone(datos['timestamp'])
         self.assertTrue(datos['token'])
 
+    def test_la_hora_del_sello_lleva_zona_utc(self):
+        # genTime es UTC por RFC 3161; sin zona, Django avisaba con RuntimeWarning al guardarla
+        with patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)), \
+                self.settings(TSA_CERT=self.ruta_cert):
+            datos = self._solicitar(HASH_A)
+        self.assertEqual(datos['timestamp'].utcoffset(), datetime.timedelta(0))
+
     def test_sin_certificado_comprueba_integridad_pero_no_marca_verificado(self):
         with patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)), \
                 self.settings(TSA_CERT=''):
