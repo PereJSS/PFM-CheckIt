@@ -316,7 +316,9 @@ _SIN_CERT = '<certificado de la TSA>'
 
 
 def _comando_sello(datos, sello, ca):
-    return f'openssl ts -verify {datos} -token_in -in {sello} -CAfile {ca}'
+    # -partial_chain: el certificado fijado de la TSA no suele ser autofirmado (lo firma su CA
+    # raíz, que no viaja en el paquete); sin él openssl no lo acepta como ancla y da FAILED
+    return f'openssl ts -verify {datos} -token_in -in {sello} -CAfile {ca} -partial_chain'
 
 
 def _script_sellos(inspeccion, fichas, certificados):
@@ -450,10 +452,12 @@ haya manipulado el paquete. Los demás pasos atan cada foto a esa raíz.
 
 2. Sello de tiempo de la raíz del manifiesto (OpenSSL 1.1 o posterior):
 
-   openssl ts -verify -digest {raiz} -token_in -in manifiesto/raiz.tst -CAfile {ca}
+   openssl ts -verify -digest {raiz} -token_in -in manifiesto/raiz.tst -CAfile {ca} -partial_chain
 
 {sin_cert}   La raíz debe ser la que calcula verificar.py a partir de las fotos.
-   Si la TSA usa un certificado intermedio, añade -untrusted <certificado de la TSA>.
+   -partial_chain acepta como ancla el certificado de la TSA que viene en el paquete. Para
+   no depender de él, descarga el certificado raíz de la TSA de su web oficial y cambia
+   «-CAfile {ca} -partial_chain» por «-CAfile <raíz de la TSA> -untrusted {ca}».
    Los .tst son TimeStampToken (por eso -token_in), no TimeStampResp.
    verificar_sellos.sh repite esta comprobación para cada sello del paquete.
 

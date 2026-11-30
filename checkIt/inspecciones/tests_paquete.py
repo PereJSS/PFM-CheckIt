@@ -744,6 +744,60 @@ class PaqueteOpensslTest(_ConPaqueteExtraido, TestCase):
         self.assertNotIn('Verification: OK', resultado.stdout)
 
 
+def _crear_tsa_con_raiz():
+    """TSA cuyo certificado firma una CA raíz aparte, como FreeTSA. Devuelve (PEM de la TSA, dummy)."""
+    import datetime
+    from asn1crypto import keys as asn1_keys, x509 as asn1_x509
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    from pyhanko.sign.timestamps.dummy_client import DummyTimeStamper as Dummy
+
+    ahora = datetime.datetime.now(datetime.timezone.utc)
+    clave_raiz = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nombre_raiz = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Raíz de pruebas')])
+    raiz = (
+        x509.CertificateBuilder().subject_name(nombre_raiz).issuer_name(nombre_raiz)
+        .public_key(clave_raiz.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(ahora - datetime.timedelta(days=1)).not_valid_after(ahora + datetime.timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(clave_raiz, hashes.SHA256())
+    )
+    clave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'TSA firmada por la raíz')]))
+        .issuer_name(nombre_raiz)
+        .public_key(clave.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(ahora - datetime.timedelta(days=1)).not_valid_after(ahora + datetime.timedelta(days=30))
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+        .sign(clave_raiz, hashes.SHA256())
+    )
+    der_clave = clave.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    )
+    dummy = Dummy(
+        tsa_cert=asn1_x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER)),
+        tsa_key=asn1_keys.PrivateKeyInfo.load(der_clave),
+    )
+    return cert.public_bytes(serialization.Encoding.PEM), dummy
+
+
+@skipUnless(shutil.which('openssl'), 'sin openssl')
+class PaqueteOpensslTsaConRaizTest(PaqueteOpensslTest):
+    """Como en producción: el certificado fijado es el de la TSA, no autofirmado, y su raíz no
+    viene en el paquete. Los comandos del paquete tienen que verificar igual (regresión del 30 nov)."""
+
+    def setUp(self):
+        tsa = _crear_tsa_con_raiz()
+        _TSA.insert(0, tsa)
+        self.addCleanup(_TSA.remove, tsa)
+        ruta = _guardar_pem(self, tsa[0])
+        with override_settings(TSA_CERT=ruta, TSA_MANIFIESTO_URL=''):
+            _ConPaqueteExtraido.setUp(self)
+
+
 class PaquetePrecondicionesTest(_ConExpediente, TestCase):
     def setUp(self):
         self._crear_expediente()

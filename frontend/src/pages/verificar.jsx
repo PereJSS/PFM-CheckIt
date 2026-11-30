@@ -116,7 +116,7 @@ const CLASE_ACCION =
 // Solo con un sello que coincide: así la huella del comando es un hash ya comprobado.
 function FirmaConOpenssl({ sello, huella, archivo }) {
   const [aviso, setAviso] = useState("");
-  const comando = `openssl ts -verify -digest ${huella} -token_in -in ${archivo} -CAfile certificado-de-la-tsa.pem`;
+  const comando = `openssl ts -verify -digest ${huella} -token_in -in ${archivo} -CAfile certificado-de-la-tsa.pem -partial_chain`;
 
   const copiar = async () => {
     try {
