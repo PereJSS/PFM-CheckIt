@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DESCRIPCION_MAX } from "../services/formularioEvidencia";
 import { RESULTADOS, progreso } from "../services/checklists";
+import TiraFotos from "./TiraFotos";
 
 // Marcado: color y ✓ (el color no es la única señal); tonos 700 para el contraste del texto
 const MARCADO = {
@@ -10,7 +11,7 @@ const MARCADO = {
 };
 const FOCO = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2";
 
-function Punto({ punto, estancia, fotosPendientes, onMarcar, onFoto, deshabilitado }) {
+function Punto({ punto, estancia, fotosPendientes, fotosLocales = [], onMarcar, onFoto, deshabilitado }) {
   // El padre remonta este punto cuando cambia la nota guardada (key), así que el campo
   // siempre parte de lo guardado: tras deshacer una marca no queda texto que no se guardó
   const [nota, setNota] = useState(punto.nota || "");
@@ -87,6 +88,7 @@ function Punto({ punto, estancia, fotosPendientes, onMarcar, onFoto, deshabilita
             Añadir foto{" "}<span className="sr-only">a {punto.texto}</span>
           </button>
         </div>
+        <TiraFotos etiqueta={`Fotos de ${punto.texto} hechas en este móvil`} fotos={fotosLocales} />
       </div>
     </li>
   );
@@ -94,7 +96,14 @@ function Punto({ punto, estancia, fotosPendientes, onMarcar, onFoto, deshabilita
 
 // Checklist de la inspección (#19): estancias con su progreso y, dentro, cada punto con
 // OK / Daño / No aplica, nota y foto. Quien guarda (en línea o en el móvil) es el padre.
-export default function ChecklistFlow({ checklist, fotosPendientes = {}, onMarcar, onFoto, deshabilitado = false }) {
+export default function ChecklistFlow({
+  checklist,
+  fotosPendientes = {},
+  fotosLocales = [],
+  onMarcar,
+  onFoto,
+  deshabilitado = false,
+}) {
   const [estanciaId, setEstanciaId] = useState(null);
   // Al entrar o salir de una estancia el botón pulsado desaparece: el foco va al título
   // de la estancia, o de vuelta al botón de la estancia que se dejó
@@ -102,6 +111,16 @@ export default function ChecklistFlow({ checklist, fotosPendientes = {}, onMarca
   const botonesEstancia = useRef({});
   const ultimaEstancia = useRef(null);
   const estancia = checklist.estancias.find((e) => e.id === estanciaId);
+  // Fotos del móvil agrupadas por punto una sola vez por render
+  const fotosPorPunto = useMemo(() => {
+    const mapa = new Map();
+    for (const f of fotosLocales) {
+      if (f.punto == null) continue;
+      if (!mapa.has(f.punto)) mapa.set(f.punto, []);
+      mapa.get(f.punto).push(f);
+    }
+    return mapa;
+  }, [fotosLocales]);
 
   useEffect(() => {
     if (estanciaId != null) tituloEstancia.current?.focus();
@@ -165,6 +184,7 @@ export default function ChecklistFlow({ checklist, fotosPendientes = {}, onMarca
             punto={p}
             estancia={estancia}
             fotosPendientes={fotosPendientes}
+            fotosLocales={fotosPorPunto.get(p.id)}
             onMarcar={onMarcar}
             onFoto={onFoto}
             deshabilitado={deshabilitado}

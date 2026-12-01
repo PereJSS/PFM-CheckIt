@@ -62,11 +62,35 @@ const esDeOtro = (item, usuarioId) => item.usuarioId != null && item.usuarioId !
 // Error al guardar una marca en un punto con otra pendiente de otro usuario
 export class MarcaDeOtroUsuarioError extends Error {}
 
-// Guarda una evidencia localmente para no perderla cuando no hay conexión.
-// evidenceData suele incluir: inspectionId, room, description, hash, file, timestamp.
+// ── Avisos del estado de cada foto de la cola (PWA, sesión 3) ───────────────
+// La tira de fotos de la interfaz sigue cada foto: pendiente → subiendo → subida, o
+// rechazada (con motivo), o descartada. Solo en esta pestaña.
+const oyentesCola = new Set();
+
+export function suscribirColaFotos(oyente) {
+  oyentesCola.add(oyente);
+  return () => oyentesCola.delete(oyente);
+}
+
+function avisarCola(evento) {
+  for (const oyente of oyentesCola) {
+    try {
+      oyente(evento);
+    } catch (e) {
+      // Un fallo de la interfaz no puede cortar la subida de las fotos
+      console.error("Falló un oyente de la cola de fotos", e);
+    }
+  }
+}
+
+// Guarda una foto en la cola local; la sube después el subidor (syncPendingEvidences).
+// evidenceData suele incluir: inspectionId, room, description, punto, hash, file,
+// capturedAt, miniatura (Blob para la interfaz; no se sube) y timestamp. Devuelve el id.
 export async function saveEvidenceOffline(evidenceData) {
   const db = await initDB();
-  await db.add("evidences", { ...evidenceData, usuarioId: getUsuarioIdGuardado() });
+  const id = await db.add("evidences", { ...evidenceData, usuarioId: getUsuarioIdGuardado() });
+  avisarCola({ id, estado: "pendiente" });
+  return id;
 }
 
 // Devuelve solo las evidencias todavía no sincronizadas, de cualquier usuario: el aviso
@@ -105,12 +129,38 @@ export async function reintentarEvidencia(id) {
   // eslint-disable-next-line no-unused-vars
   const { rechazada, motivo, ...pendiente } = actual;
   await db.put("evidences", pendiente);
+  avisarCola({ id, estado: "pendiente" });
 }
 
-// Elimina una evidencia local cuando ya se subió correctamente al backend.
-export async function removeOfflineEvidence(id) {
+async function borrarEvidencia(id) {
   const db = await initDB();
   await db.delete("evidences", id);
+}
+
+// El operario descarta una foto guardada (p. ej. una rechazada)
+export async function removeOfflineEvidence(id) {
+  await borrarEvidencia(id);
+  avisarCola({ id, estado: "descartada" });
+}
+
+// Fotos de una inspección que siguen en el móvil (pendientes y rechazadas), del usuario
+// de la sesión y con su miniatura: la tira de fotos las enseña también sin red.
+export async function getFotosLocales(inspectionId) {
+  const db = await initDB();
+  const usuarioId = getUsuarioIdGuardado();
+  const todas = await db.getAll("evidences");
+  return (
+    todas
+      .filter(
+        (item) =>
+          item.synced !== true &&
+          Number(item.inspectionId) === Number(inspectionId) &&
+          esDelUsuario(item, usuarioId),
+      )
+      // Sin el original (hasta 8 MB): la tira solo necesita la miniatura
+      // eslint-disable-next-line no-unused-vars
+      .map(({ file, ...resto }) => resto)
+  );
 }
 
 // Filtra pendientes de una inspección concreta (útil antes de permitir completarla).
@@ -127,44 +177,81 @@ export async function getPendingEvidencesByInspection(inspectionId) {
 // uploadFn es inyectado desde la UI para reutilizar esta lógica con distintos endpoints.
 // La sincronización en curso: al montar la página y con cada evento «online» (y dos
 // veces en StrictMode) se pedía a la vez y la misma foto se subía dos veces
+// Desde la sesión 3 de la PWA toda foto pasa por la cola y quien la guarda pide subirla:
+// si llega una petición mientras se sube, al acabar se da otra vuelta con lo nuevo (lo
+// que ya falló en esta tanda espera a la siguiente). Se sube de una en una.
 let sincronizacionEnCurso = null;
+let otraVuelta = false;
 
+// Quien se suma a una tanda en curso recibe null al acabar: solo quien la arrancó procesa
+// el resumen (en una ráfaga de 40 fotos, el resto no repite recargas). Si una vuelta
+// falla, se devuelve lo ya hecho con `error`.
 export function syncPendingEvidences(uploadFn) {
-  if (!sincronizacionEnCurso) {
-    sincronizacionEnCurso = sincronizar(uploadFn).finally(() => {
-      sincronizacionEnCurso = null;
-    });
+  if (sincronizacionEnCurso) {
+    otraVuelta = true;
+    return sincronizacionEnCurso.then(
+      () => null,
+      () => null,
+    );
   }
+  sincronizacionEnCurso = (async () => {
+    const intentadas = new Set();
+    const resumen = { total: 0, syncedCount: 0, failedCount: 0, rejected: [], avisos: [] };
+    try {
+      do {
+        otraVuelta = false;
+        const r = await sincronizar(uploadFn, intentadas);
+        resumen.total += r.total;
+        resumen.syncedCount += r.syncedCount;
+        resumen.failedCount += r.failedCount;
+        resumen.rejected.push(...r.rejected);
+        resumen.avisos.push(...r.avisos);
+      } while (otraVuelta);
+    } catch (e) {
+      console.error("Falló una vuelta de la subida de fotos", e);
+      resumen.error = e;
+    } finally {
+      // En el mismo paso que la última comprobación de otraVuelta: una petición que
+      // llegue a partir de aquí arranca una tanda nueva y no se pierde
+      sincronizacionEnCurso = null;
+    }
+    return resumen;
+  })();
   return sincronizacionEnCurso;
 }
 
-async function sincronizar(uploadFn) {
+async function sincronizar(uploadFn, intentadas = new Set()) {
   // Sin usuario en la sesión no se sube nada: no se sabría con qué cuenta
   const usuarioId = getUsuarioIdGuardado();
   const pending =
-    usuarioId === null ? [] : (await getAllPendingEvidences()).filter((e) => esDelUsuario(e, usuarioId));
+    usuarioId === null
+      ? []
+      : (await getAllPendingEvidences()).filter((e) => esDelUsuario(e, usuarioId) && !intentadas.has(e.id));
   let syncedCount = 0;
   let failedCount = 0;
   const rejected = [];
+  const avisos = [];
 
   for (const evidence of pending) {
     // Si la sesión cambia a mitad, lo que queda se subiría con la cuenta de otro
     if (getUsuarioIdGuardado() !== usuarioId) break;
+    intentadas.add(evidence.id);
+    avisarCola({ id: evidence.id, estado: "subiendo" });
+    let respuesta;
     try {
-      await uploadFn(evidence);
-      // Solo se borra tras confirmar subida para evitar pérdida de datos.
-      await removeOfflineEvidence(evidence.id);
-      syncedCount += 1;
+      respuesta = await uploadFn(evidence);
     } catch (error) {
       if (!esRechazoDefinitivo(error)) {
         // Se mantiene en IndexedDB para reintentar en la siguiente sincronización.
         failedCount += 1;
+        avisarCola({ id: evidence.id, estado: "pendiente" });
         continue;
       }
       // Se aparta (sin borrar la foto) para no reintentarla en cada sincronización
       const motivo = motivoDelRechazo(error);
       try {
         if (await marcarRechazada(evidence.id, motivo)) {
+          avisarCola({ id: evidence.id, estado: "rechazada", motivo });
           rejected.push({
             id: evidence.id,
             inspectionId: evidence.inspectionId,
@@ -176,8 +263,27 @@ async function sincronizar(uploadFn) {
         // Sin poder apartarla (cuota llena…) sigue pendiente; no corta el resto
         console.error("No se pudo apartar la foto rechazada", errorAlApartar);
         failedCount += 1;
+        avisarCola({ id: evidence.id, estado: "pendiente" });
+      }
+      continue;
+    }
+    // Ya está en el servidor: aunque no se pueda borrar del móvil, cuenta como subida y
+    // se marca para no volver a subirla (saldría dos veces en el acta)
+    syncedCount += 1;
+    try {
+      await borrarEvidencia(evidence.id);
+    } catch (errorAlBorrar) {
+      console.error("Foto subida que no se pudo borrar del móvil; se marca como subida", errorAlBorrar);
+      try {
+        const db = await initDB();
+        const actual = await db.get("evidences", evidence.id);
+        if (actual) await db.put("evidences", { ...actual, synced: true });
+      } catch (errorAlMarcar) {
+        console.error("Tampoco se pudo marcar como subida: podría volver a subirse", errorAlMarcar);
       }
     }
+    if (respuesta?.data?.aviso) avisos.push({ id: evidence.id, room: evidence.room, aviso: respuesta.data.aviso });
+    avisarCola({ id: evidence.id, estado: "subida", respuesta: respuesta?.data });
   }
 
   // Resumen para informar al usuario del resultado del proceso de sync.
@@ -186,6 +292,7 @@ async function sincronizar(uploadFn) {
     syncedCount,
     failedCount,
     rejected,
+    avisos,
   };
 }
 

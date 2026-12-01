@@ -23,3 +23,10 @@ export const formularioEvidencia = ({
   if (punto) formData.append("punto", String(punto));
   return formData;
 };
+
+// Tiempo límite de la subida de una foto (PWA, sesión 3): toda foto pasa por la cola y se
+// sube de una en una, así que una petición colgada (red que se corta sin cerrar la
+// conexión) bloquearía las demás. 60 s más 15 s por MB (≈0,5 Mbit/s, 3G mala).
+// Agotado, cuenta como fallo pasajero y la foto se reintenta.
+export const plazoSubida = (bytes = 0) => 60000 + Math.ceil(bytes / 1_000_000) * 15000;
+

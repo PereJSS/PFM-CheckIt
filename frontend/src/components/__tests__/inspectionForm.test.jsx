@@ -13,18 +13,21 @@ vi.mock("../../services/offline", () => ({
   guardarChecklistCache: vi.fn(),
   leerChecklistCache: vi.fn(),
   quitarMarcaOffline: vi.fn(),
+  getFotosLocales: vi.fn(),
+  suscribirColaFotos: vi.fn(() => () => {}),
 }));
-vi.mock("../../utils/hash", () => ({
-  calculateSHA256: vi.fn().mockResolvedValue("a".repeat(64)),
-}));
+// Huella y miniatura (en un Web Worker en el navegador)
+vi.mock("../../services/procesarFoto", () => ({ procesarFoto: vi.fn() }));
+const MINI = new Blob(["mini"], { type: "image/jpeg" });
 
 const { default: api } = await import("../../services/api");
 const offline = await import("../../services/offline");
 const { saveEvidenceOffline } = offline;
+const { procesarFoto } = await import("../../services/procesarFoto");
 const { default: InspectionForm } = await import("../inspectionForm");
 
-const irAlPaso2 = () => {
-  render(<InspectionForm inspectionId={5} />);
+const irAlPaso2 = (props = {}) => {
+  render(<InspectionForm inspectionId={5} {...props} />);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Cocina" } });
   fireEvent.click(screen.getByRole("button", { name: /Registrar daño en Cocina/ }));
 };
@@ -48,6 +51,11 @@ beforeEach(() => {
   offline.guardarChecklistCache.mockResolvedValue(undefined);
   offline.leerChecklistCache.mockResolvedValue(null);
   offline.quitarMarcaOffline.mockResolvedValue(undefined);
+  offline.getFotosLocales.mockResolvedValue([]);
+  offline.saveEvidenceOffline.mockResolvedValue(1);
+  procesarFoto.mockResolvedValue({ hash: "a".repeat(64), miniatura: MINI });
+  URL.createObjectURL = vi.fn(() => "blob:mini");
+  URL.revokeObjectURL = vi.fn();
 });
 afterEach(cleanup);
 
@@ -57,29 +65,162 @@ describe("InspectionForm: descripción y errores de subida", () => {
     expect(screen.getByRole("textbox")).toHaveProperty("maxLength", 1000);
   });
 
-  it("si el servidor rechaza la foto, avisa y no la guarda en el móvil", async () => {
-    api.post.mockRejectedValue({
-      response: { status: 400, data: { error: "descripcion no puede contener caracteres de control." } },
-    });
-    irAlPaso2();
+  it("toda foto se guarda en la cola con su huella y miniatura y se pide subirla; aquí no se sube", async () => {
+    const onFotoGuardada = vi.fn();
+    irAlPaso2({ onFotoGuardada });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Grieta" } });
     subirFoto();
 
-    expect(
-      await screen.findByText(/descripcion no puede contener caracteres de control/),
-    ).toBeTruthy();
-    expect(saveEvidenceOffline).not.toHaveBeenCalled();
-    // Se queda en el paso 2 con su texto para corregirlo
-    expect(screen.getByRole("textbox").value).toBe("Grieta");
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(1));
+    expect(saveEvidenceOffline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inspectionId: 5,
+        room: "Cocina",
+        description: "Grieta",
+        punto: null,
+        hash: "a".repeat(64),
+        miniatura: MINI,
+        file: expect.any(File),
+      }),
+    );
+    expect(api.post).not.toHaveBeenCalled();
+    expect(onFotoGuardada).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/se sube en segundo plano/)).toBeTruthy();
+    // La miniatura sale al momento en la tira de «Otras fotos»
+    expect(screen.getByRole("img", { name: "Foto 1: guardada en el móvil" })).toBeTruthy();
   });
 
-  it("sin conexión la guarda en el móvil como hasta ahora", async () => {
-    api.post.mockRejectedValue(new Error("Network Error"));
+  it("ráfaga: tras una foto sigue en el paso 2 con la descripción; «Hecho» vuelve al principio", async () => {
+    irAlPaso2();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Grieta" } });
+    subirFoto();
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("textbox").value).toBe("Grieta");
+    offline.saveEvidenceOffline.mockResolvedValue(2);
+    subirFoto();
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(2));
+    expect(saveEvidenceOffline.mock.calls[1][0]).toMatchObject({ room: "Cocina", description: "Grieta" });
+
+    await userEvent.click(screen.getByRole("button", { name: /Hecho/ }));
+    expect(screen.getByRole("combobox").value).toBe("");
+  });
+
+  it("si no se puede preparar la foto, lo dice y no guarda nada", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    procesarFoto.mockRejectedValue(new Error("sin crypto"));
     irAlPaso2();
     subirFoto();
+    expect(await screen.findByText(/No se ha podido guardar la foto/)).toBeTruthy();
+    expect(saveEvidenceOffline).not.toHaveBeenCalled();
+  });
 
+  it("si no se puede guardar en el móvil, lo dice", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    offline.saveEvidenceOffline.mockRejectedValue(new Error("QuotaExceededError"));
+    const onFotoGuardada = vi.fn();
+    irAlPaso2({ onFotoGuardada });
+    subirFoto();
+    expect(await screen.findByText(/No se ha podido guardar la foto/)).toBeTruthy();
+    expect(onFotoGuardada).not.toHaveBeenCalled();
+  });
+
+  it("en el ordenador la cámara se queda abierta para hacer varias fotos", async () => {
+    irAlPaso2();
+    await userEvent.click(screen.getByRole("button", { name: /Abrir cámara/ }));
+    // jsdom no tiene cámara: queda la opción de elegir archivo, que también encadena
+    const elegir = () =>
+      fireEvent.change(screen.getByLabelText("Seleccionar archivo"), {
+        target: { files: [new File(["x"], "f.jpg", { type: "image/jpeg" })] },
+      });
+    elegir();
     await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/guardada en el móvil/)).toBeTruthy();
+    offline.saveEvidenceOffline.mockResolvedValue(2);
+    elegir();
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("2 fotos hechas")).toBeTruthy();
+    // Un archivo elegido no tiene hora de cámara fiable
+    expect(saveEvidenceOffline.mock.calls[0][0].capturedAt).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Hecho, cerrar la cámara" }));
+    expect(screen.queryByLabelText("Seleccionar archivo")).toBeNull();
+  });
+});
+
+describe("InspectionForm: correcciones de la revisión (PWA, sesión 3)", () => {
+  it("tras «Hecho» el foco vuelve a la estancia y se anuncia el daño terminado", async () => {
+    irAlPaso2();
+    subirFoto();
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: /Hecho: terminar/ }));
+    expect(document.activeElement).toBe(screen.getByRole("combobox"));
+    expect(await screen.findByText(/Daño en Cocina terminado: 1 foto/)).toBeTruthy();
+  });
+
+  it("sin red dice que se subirá cuando vuelva la conexión", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    irAlPaso2();
+    subirFoto();
+    expect(await screen.findByText(/Sin conexión: la foto queda en el móvil/)).toBeTruthy();
+    vi.restoreAllMocks();
+  });
+
+  it("si falla lo de después de guardar, no dice que no se guardó (evita repetir la foto)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onFotoGuardada = vi.fn(() => {
+      throw new Error("fallo de la página");
+    });
+    irAlPaso2({ onFotoGuardada });
+    subirFoto();
+    expect(await screen.findByText(/Foto guardada/)).toBeTruthy();
+    expect(screen.queryByText(/No se ha podido guardar/)).toBeNull();
+  });
+
+  it("si no puede leer las fotos del móvil, lo dice", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    offline.getFotosLocales.mockRejectedValue(new Error("IndexedDB"));
+    render(<InspectionForm inspectionId={5} />);
+    expect(await screen.findByText(/No se pudieron leer las fotos guardadas en este móvil/)).toBeTruthy();
+  });
+
+  describe("cámara del ordenador", () => {
+    const abrir = async () => {
+      irAlPaso2();
+      await userEvent.click(screen.getByRole("button", { name: /Abrir cámara/ }));
+      return screen.getByRole("dialog", { name: "Cámara" });
+    };
+    const elegir = () =>
+      fireEvent.change(screen.getByLabelText("Seleccionar archivo"), {
+        target: { files: [new File(["x"], "f.jpg", { type: "image/jpeg" })] },
+      });
+
+    it("es un diálogo modal con nombre y el foco dentro", async () => {
+      const dialogo = await abrir();
+      expect(dialogo.getAttribute("aria-modal")).toBe("true");
+      expect(dialogo.contains(document.activeElement)).toBe(true);
+    });
+
+    it("Escape la cierra y el foco vuelve al botón que la abrió", async () => {
+      await abrir();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /Abrir cámara/ }));
+    });
+
+    it("el foco no sale del diálogo con Tab", async () => {
+      const dialogo = await abrir();
+      for (let i = 0; i < 6; i++) {
+        await userEvent.tab();
+        expect(dialogo.contains(document.activeElement)).toBe(true);
+      }
+    });
+
+    it("si una foto no se guarda, lo dice dentro del diálogo", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      offline.saveEvidenceOffline.mockRejectedValue(new Error("QuotaExceededError"));
+      const dialogo = await abrir();
+      elegir();
+      expect(await within(dialogo).findByRole("alert")).toBeTruthy();
+      expect(within(dialogo).getByText(/La última foto no se ha guardado/)).toBeTruthy();
+    });
   });
 });
 
@@ -175,20 +316,30 @@ describe("InspectionForm con checklist", () => {
     expect(offline.guardarMarcaOffline).not.toHaveBeenCalled();
   });
 
-  it("la foto de un punto va enlazada a él", async () => {
+  it("la foto de un punto va enlazada a él y sale en su tira", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone");
     api.get.mockResolvedValue(conChecklist({ 10: { resultado: "DANO" } }));
-    api.post.mockResolvedValue({ data: { id: 77, punto: 10 } });
     render(<InspectionForm inspectionId={5} />);
     await userEvent.click(await screen.findByRole("button", { name: /Cocina, 1 de 2/ }));
     await userEvent.click(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /Añadir foto/ }));
     subirFoto();
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    const fd = api.post.mock.calls[0][1];
-    expect(fd.get("punto")).toBe("10");
-    expect(fd.get("estancia")).toBe("Cocina");
-    expect(await within(screen.getByRole("group", { name: "Encimera" })).findByText("1 foto")).toBeTruthy();
+    await waitFor(() => expect(saveEvidenceOffline).toHaveBeenCalled());
+    expect(saveEvidenceOffline.mock.calls[0][0]).toMatchObject({ punto: 10, room: "Cocina", description: "" });
+    const grupo = screen.getByRole("group", { name: "Encimera" });
+    expect(await within(grupo).findByText("1 foto")).toBeTruthy();
+    expect(within(grupo).getByRole("img", { name: "Foto 1: guardada en el móvil" })).toBeTruthy();
     vi.restoreAllMocks();
+  });
+
+  it("cuenta las fotos del punto que siguen en el móvil, no las rechazadas", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    offline.getFotosLocales.mockResolvedValue([
+      { id: 1, punto: 10, room: "Cocina" },
+      { id: 2, punto: 10, room: "Cocina", rechazada: true, motivo: "x" },
+    ]);
+    render(<InspectionForm inspectionId={5} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Cocina, 0 de 2/ }));
+    expect(await within(screen.getByRole("group", { name: "Encimera" })).findByText("1 foto")).toBeTruthy();
   });
 
   it("finalizar con puntos pendientes avisa sin llamar al servidor", async () => {
