@@ -24,6 +24,9 @@ vi.mock("idb", () => ({
   }),
 }));
 
+// Un mismo usuario en la sesión (la cola por usuario se prueba en offlineUsuario.test.js)
+vi.mock("../authStorage", () => ({ getUsuarioIdGuardado: () => 5 }));
+
 const {
   getAllPendingEvidences,
   getPendingEvidencesByInspection,

@@ -24,6 +24,41 @@ export const guardarRol = (rol) => {
   else sessionStorage.removeItem(ROL_KEY);
 };
 
+// Id del usuario de esta pestaña (ADR-004, paso 3): marca de quién es cada elemento de
+// la cola local, para no subir con una sesión lo que guardó otra. No es secreto.
+const USUARIO_ID_KEY = "usuario_id";
+const esIdValido = (id) => Number.isInteger(id) && id > 0;
+
+const aId = (valor) => {
+  if (typeof valor === "string") valor = valor.trim() === "" ? NaN : Number(valor);
+  return esIdValido(valor) ? valor : null;
+};
+
+// user_id de la carga útil del access token (claim por defecto de SimpleJWT). No se
+// comprueba la firma: solo dice de quién es la credencial con la que se va a subir.
+const usuarioDelToken = () => {
+  const token = getAccessToken();
+  if (!token) return null;
+  try {
+    const carga = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return aId(JSON.parse(atob(carga)).user_id);
+  } catch {
+    return null;
+  }
+};
+
+// El del token manda (sirve sin red y en pestañas abiertas antes de guardar el id); el
+// guardado queda para cuando no haya token (sesión de Django, ADR-004 paso 4)
+export const getUsuarioIdGuardado = () =>
+  usuarioDelToken() ?? aId(sessionStorage.getItem(USUARIO_ID_KEY));
+
+// Un id no válido borra el guardado: nunca queda el de otra sesión
+export const guardarUsuarioId = (id) => {
+  const numero = aId(id);
+  if (numero !== null) sessionStorage.setItem(USUARIO_ID_KEY, String(numero));
+  else sessionStorage.removeItem(USUARIO_ID_KEY);
+};
+
 // Guarda ambos tokens cuando llegan en login o refresco inicial.
 export const setAuthTokens = ({ accessToken, refreshToken }) => {
   if (accessToken) {
@@ -39,6 +74,8 @@ export const clearAuthTokens = () => {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
   sessionStorage.removeItem(ROL_KEY);
+  // La cola local no se toca: lo pendiente espera a que su usuario vuelva a entrar
+  sessionStorage.removeItem(USUARIO_ID_KEY);
   // Limpieza de compatibilidad con sesiones antiguas compartidas por pestañas.
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);

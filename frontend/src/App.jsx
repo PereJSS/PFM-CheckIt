@@ -7,7 +7,7 @@ import InspectionPage from "./pages/inspeccion";
 import Verificar from "./pages/verificar";
 import AvisoActualizacion from "./components/AvisoActualizacion";
 import api from "./services/api";
-import { clearAuthTokens, getAccessToken, getRolGuardado, guardarRol } from "./services/authStorage";
+import { clearAuthTokens, getAccessToken, getRolGuardado, guardarRol, guardarUsuarioId } from "./services/authStorage";
 
 // Normaliza el rol para comparar sin depender de mayúsculas/espacios del backend.
 function normalizeRole(role) {
@@ -47,6 +47,8 @@ function ProtectedRoute({ children, allowedRoles }) {
         if (!vigente) return;
         const rol = normalizeRole(res.data?.role);
         guardarRol(rol);
+        // Dueño de la cola local; también para pestañas abiertas antes de guardarlo
+        guardarUsuarioId(res.data?.id);
         setRole(rol);
         setSinConexion(false);
       })
