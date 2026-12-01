@@ -263,16 +263,7 @@ Desde checkIt/ con entorno virtual activo:
 python manage.py shell < seed_demo.py
 ```
 
-Usuarios demo:
-
-| Usuario       | Contraseña   | Rol           |
-| ------------- | ------------ | ------------- |
-| admin_demo    | checkIt2026! | Administrador |
-| admin_partner | checkIt2026! | Administrador |
-| operario1     | checkIt2026! | Operario de `admin_demo` |
-| operario2     | checkIt2026! | Operario de `admin_partner` |
-
-El seed actual crea 6 propiedades y 6 inspecciones de ejemplo, repartidas entre ambos administradores.
+El seed crea dos administradores con un operario cada uno, 6 propiedades y 6 inspecciones de ejemplo repartidas entre ambos administradores. Es solo para desarrollo local: no lo ejecutes en producción.
 
 ---
 
