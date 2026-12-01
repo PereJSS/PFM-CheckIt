@@ -149,7 +149,10 @@ describe("syncPendingEvidences", () => {
       syncPendingEvidences(subir),
     ]);
     expect(subir).toHaveBeenCalledTimes(1);
-    expect(a).toEqual(b);
+    // Solo quien arrancó la tanda recibe el resumen: en una ráfaga, el resto no
+    // repite recargas al terminar (PWA, sesión 3)
+    expect(a.syncedCount).toBe(1);
+    expect(b).toBeNull();
     // Terminada la primera, se puede volver a sincronizar
     await saveEvidenceOffline({ inspectionId: 1, room: "B" });
     await syncPendingEvidences(subir);

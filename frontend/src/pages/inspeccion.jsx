@@ -10,7 +10,7 @@ import {
   EVENTO_BD_BLOQUEADA,
 } from "../services/offline";
 import { marcarPunto } from "../services/checklists";
-import { formularioEvidencia } from "../services/formularioEvidencia";
+import { formularioEvidencia, plazoSubida } from "../services/formularioEvidencia";
 import { horaDeArchivo } from "../utils/hora";
 
 // Diccionarios para mostrar estado con etiqueta legible y estilo visual consistente.
@@ -42,7 +42,12 @@ const subirGuardada = (evidence) =>
           ? evidence.capturedAt
           : horaDeArchivo(evidence.file),
     }),
+    // Una subida colgada no puede bloquear la cola (se sube de una en una)
+    { timeout: plazoSubida(evidence.file?.size) },
   );
+
+// Si quedan fotos sin subir (servidor caído, red que va y viene), otro intento al rato
+const REINTENTO_MS = 30000;
 
 export default function InspectionPage() {
   // Estado principal de la pantalla del operario.
@@ -58,6 +63,7 @@ export default function InspectionPage() {
   // Fallos al leer o escribir las fotos guardadas en el móvil (IndexedDB)
   const [avisoLocal, setAvisoLocal] = useState(null);
   const montada = useRef(false);
+  const reintento = useRef(null);
   // Solo vale la última lectura: una anterior podría traer una foto ya descartada
   const ultimaLectura = useRef(0);
   const tituloRechazadas = useRef(null);
@@ -119,19 +125,34 @@ export default function InspectionPage() {
     return Promise.all([sincronizarMarcas(), sincronizarFotos()]);
   };
 
+  // Solo procesa el resultado quien arrancó la tanda (los que se suman reciben null)
   const sincronizarFotos = () =>
     syncPendingEvidences(subirGuardada)
       .then((result) => {
-        if (!montada.current) return;
+        if (!montada.current || !result) return;
+        clearTimeout(reintento.current);
+        if (result.error) {
+          setAvisoLocal("No se pudieron subir todas las fotos guardadas en este móvil; se volverá a intentar.");
+        }
         if (result.rejected.length > 0) cargarRechazadas();
+        const partes = [];
         if (result.syncedCount > 0) {
           setRecargas((n) => n + 1);
-          // Tras sincronizar, refresca para reflejar estado/contador actualizado.
-          setSyncInfo(
-            `Se sincronizaron ${result.syncedCount} evidencias pendientes.`,
-          );
+          // Desde la sesión 3 de la PWA toda foto pasa por la cola: sale tras cada tanda
+          partes.push(result.syncedCount === 1 ? "1 foto subida." : `${result.syncedCount} fotos subidas.`);
           cargar();
         }
+        for (const a of result.avisos || []) {
+          partes.push(`Aviso del servidor — ${a.room || "sin estancia"}: ${a.aviso}`);
+        }
+        if (result.failedCount > 0) {
+          const n = result.failedCount;
+          partes.push(`${n === 1 ? "1 foto pendiente de subir" : `${n} fotos pendientes de subir`}: se volverá a intentar.`);
+          reintento.current = setTimeout(() => {
+            if (navigator.onLine) sincronizarFotos();
+          }, REINTENTO_MS);
+        }
+        if (partes.length > 0) setSyncInfo(partes.join(" "));
       })
       .catch((e) => {
         console.error("Falló la sincronización de las fotos guardadas", e);
@@ -194,6 +215,7 @@ export default function InspectionPage() {
     // Limpieza del listener al desmontar la página.
     return () => {
       montada.current = false;
+      clearTimeout(reintento.current);
       window.removeEventListener("online", sincronizar);
       document.removeEventListener("visibilitychange", alVolver);
       window.removeEventListener(EVENTO_BD_BLOQUEADA, avisarBloqueo);
@@ -229,9 +251,10 @@ export default function InspectionPage() {
 
       <main className="max-w-lg mx-auto px-4 py-10">
         {/* Mensajes de sincronización y estado de carga/errores. */}
-        {syncInfo && (
-          <p className="mb-3 text-sm text-emerald-700">{syncInfo}</p>
-        )}
+        {/* Siempre montada: un role=status recién insertado se anuncia mal */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {syncInfo && <p className="mb-3 text-sm text-emerald-700">{syncInfo}</p>}
+        </div>
         {avisoLocal && (
           <p role="alert" className="mb-3 text-sm text-red-600">
             {avisoLocal}
@@ -324,7 +347,16 @@ export default function InspectionPage() {
                     ← Volver
                   </button>
                 </div>
-                <InspectionForm key={seleccionada.id} inspectionId={seleccionada.id} recarga={recargas} />
+                <InspectionForm
+                  key={seleccionada.id}
+                  inspectionId={seleccionada.id}
+                  recarga={recargas}
+                  // Cada foto va a la cola: se sube en segundo plano, de una en una.
+                  // Sin red espera al evento «online» o a volver a la app
+                  onFotoGuardada={() => {
+                    if (navigator.onLine) sincronizarFotos();
+                  }}
+                />
               </>
             ) : (
               /* ── Lista de inspecciones activas ── */

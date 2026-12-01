@@ -1,6 +1,8 @@
-import { useState, useRef, useEffect, useCallback } from "react";
-import { calculateSHA256 } from "../utils/hash";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { horaDeArchivo } from "../utils/hora";
+import { procesarFoto } from "../services/procesarFoto";
+import { useFotosLocales } from "../hooks/useFotosLocales";
+import TiraFotos from "./TiraFotos";
 import {
   getMarcasPendientes,
   getPendingEvidencesByInspection,
@@ -20,10 +22,7 @@ import {
 } from "../services/checklists";
 import ChecklistFlow from "./ChecklistFlow";
 import api from "../services/api";
-import {
-  DESCRIPCION_MAX,
-  formularioEvidencia,
-} from "../services/formularioEvidencia";
+import { DESCRIPCION_MAX } from "../services/formularioEvidencia";
 import { esRechazoDefinitivo, motivoDelRechazo } from "../services/erroresSubida";
 
 const ROOMS = [
@@ -37,7 +36,63 @@ const ROOMS = [
 
 // ── Visor de cámara en vivo ────────────────────────────────────────────────
 // Modal responsable de abrir cámara, mostrar preview y devolver una foto capturada.
+// Se queda abierta para hacer varias fotos seguidas (ráfaga); «Hecho» la cierra.
+const ENFOCABLES = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function CameraModal({ onCapture, onClose }) {
+  // Fotos guardadas desde que se abrió: confirma cada disparo sin cerrar la cámara
+  const [hechas, setHechas] = useState(0);
+  // Un fallo al guardar se dice aquí: el aviso del formulario queda detrás del diálogo
+  const [falloGuardado, setFalloGuardado] = useState(false);
+  const entregar = useCallback(
+    (file, opciones) =>
+      Promise.resolve()
+        .then(() => onCapture(file, opciones))
+        .then(
+          (guardada) => {
+            setFalloGuardado(!guardada);
+            if (guardada) setHechas((n) => n + 1);
+          },
+          (e) => {
+            console.error("No se pudo guardar la foto de la cámara", e);
+            setFalloGuardado(true);
+          },
+        ),
+    [onCapture],
+  );
+  // Diálogo modal: foco dentro al abrir, Escape cierra, Tab no sale, y al cerrar el foco
+  // vuelve a quien lo abrió
+  const dialogoRef = useRef(null);
+  useEffect(() => {
+    const previo = document.activeElement;
+    const enfocables = dialogoRef.current?.querySelectorAll(ENFOCABLES);
+    (enfocables?.[0] || dialogoRef.current)?.focus();
+    return () => {
+      if (previo && document.contains(previo)) previo.focus();
+    };
+  }, []);
+  const teclado = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const enfocables = [...dialogoRef.current.querySelectorAll(ENFOCABLES)];
+    if (enfocables.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const primero = enfocables[0];
+    const ultimo = enfocables[enfocables.length - 1];
+    if (e.shiftKey && document.activeElement === primero) {
+      e.preventDefault();
+      ultimo.focus();
+    } else if (!e.shiftKey && document.activeElement === ultimo) {
+      e.preventDefault();
+      primero.focus();
+    }
+  };
   // Referencias a elementos de DOM para flujo de captura en tiempo real.
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -223,26 +278,36 @@ function CameraModal({ onCapture, onClose }) {
           type: "image/jpeg",
           lastModified: Date.now(),
         });
-        onCapture(file);
+        entregar(file);
       },
       "image/jpeg",
       0.92,
     );
-  }, [onCapture]);
+  }, [entregar]);
 
   // Fallback de carga manual cuando la cámara no puede abrirse.
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     // Archivo elegido (galería, disco): su lastModified no es la hora de la foto
-    if (file) onCapture(file, { desdeCamara: false });
+    if (file) entregar(file, { desdeCamara: false });
+    // Para poder elegir otro (o el mismo) archivo a continuación
+    e.target.value = "";
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-black rounded-2xl overflow-hidden shadow-2xl">
+      <div
+        ref={dialogoRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="camara-titulo"
+        tabIndex={-1}
+        onKeyDown={teclado}
+        className="w-full max-w-lg bg-black rounded-2xl overflow-hidden shadow-2xl focus:outline-none"
+      >
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3 bg-slate-900">
-          <span className="text-sm font-semibold text-white">Cámara</span>
+          <h2 id="camara-titulo" className="text-sm font-semibold text-white">Cámara</h2>
           <button
             type="button"
             onClick={onClose}
@@ -293,29 +358,57 @@ function CameraModal({ onCapture, onClose }) {
         <div className="flex items-center justify-center gap-3 px-6 py-5 bg-slate-900">
           {error ? (
             <>
-              <label className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer transition">
+              {/* sr-only y no hidden: el selector sigue siendo alcanzable con el teclado */}
+              <label className="inline-flex items-center min-h-11 px-5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer transition focus-within:ring-2 focus-within:ring-white focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
                 Seleccionar archivo
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  className="sr-only"
                   onChange={handleFileChange}
                 />
               </label>
-              <button
-                onClick={onClose}
-                className="px-5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold transition"
-              >
-                Cancelar
-              </button>
+              {hechas === 0 && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-11 px-5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+                >
+                  Cancelar
+                </button>
+              )}
             </>
           ) : (
             <button
+              type="button"
               onClick={handleShoot}
               disabled={!ready}
-              className="w-16 h-16 rounded-full bg-white border-4 border-slate-400 hover:border-blue-400 disabled:opacity-40 transition shadow-lg active:scale-95"
-              title="Tomar foto"
+              aria-label={ready ? "Hacer foto" : "Hacer foto (preparando la cámara…)"}
+              className="w-16 h-16 rounded-full bg-white border-4 border-slate-400 hover:border-blue-400 disabled:opacity-40 transition shadow-lg active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             />
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-3 px-6 pb-5 bg-slate-900">
+          <div className="flex flex-col gap-1">
+            <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-slate-200">
+              {hechas === 0 ? "" : hechas === 1 ? "1 foto hecha" : `${hechas} fotos hechas`}
+            </p>
+            <div role="alert" aria-atomic="true">
+              {falloGuardado && (
+                <p className="text-sm font-semibold text-red-300">
+                  La última foto no se ha guardado. Inténtalo de nuevo.
+                </p>
+              )}
+            </div>
+          </div>
+          {hechas > 0 && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+            >
+              Hecho, cerrar la cámara
+            </button>
           )}
         </div>
       </div>
@@ -347,7 +440,8 @@ function AvisoEstado({ status }) {
 }
 
 // ── Formulario principal ───────────────────────────────────────────────────
-export default function InspectionForm({ inspectionId, recarga = 0 }) {
+// onFotoGuardada: la página pide al subidor que suba la foto recién guardada en la cola
+export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuardada }) {
   // Estado del flujo en 2 pasos: elegir estancia y registrar evidencia.
   const [step, setStep] = useState(1);
   const [estanciaElegida, setRoom] = useState("");
@@ -358,10 +452,24 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
   const fileInputRef = useRef(null);
   // Checklist de la inspección (#19): null mientras carga; sin checklist, el flujo de siempre
   const [checklist, setChecklist] = useState(null);
-  // Fotos de cada punto guardadas en el móvil sin subir: cuentan para las faltas
-  const [fotosPendientes, setFotosPendientes] = useState({});
   // Punto al que irá la próxima foto (la cámara se abre fuera de este render)
   const puntoFoto = useRef(null);
+  // Destino de las fotos de la cámara del ordenador mientras está abierta
+  const [destinoModal, setDestinoModal] = useState(null);
+  // Fotos de este móvil con su estado en la cola, para las tiras de miniaturas
+  const { fotos: fotosLocales, anadir: anadirFoto, errorLectura: errorFotos } = useFotosLocales(inspectionId, recarga);
+  // Fotos del daño en curso de «Otras fotos» (ráfaga) y de toda la visita (avisos)
+  const [fotosDelDano, setFotosDelDano] = useState(0);
+  const guardadas = useRef(0);
+  // Tras terminar un daño, el foco vuelve al selector de estancia (el botón desaparece)
+  const selectorEstancia = useRef(null);
+  const enfocarEstancia = useRef(false);
+  useEffect(() => {
+    if (step === 1 && enfocarEstancia.current) {
+      enfocarEstancia.current = false;
+      selectorEstancia.current?.focus();
+    }
+  }, [step]);
 
   // ok | movil (copia guardada en el móvil) | error (no se pudo leer)
   const [cargaChecklist, setCargaChecklist] = useState("cargando");
@@ -404,17 +512,27 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
             }
           });
       });
-    getPendingEvidencesByInspection(inspectionId)
-      .then((pendientes) => {
-        const porPunto = {};
-        for (const ev of pendientes) if (ev.punto) porPunto[ev.punto] = (porPunto[ev.punto] || 0) + 1;
-        if (vigente) setFotosPendientes(porPunto);
-      })
-      .catch((e) => console.warn("No se pudieron leer las fotos guardadas en el móvil", e));
     return () => {
       vigente = false;
     };
   }, [inspectionId, recarga, reintentos]);
+
+  // Fotos de cada punto que aún no están en sus evidencias del servidor (cuentan para las
+  // faltas): las de la cola menos las rechazadas, y las ya subidas hasta que el checklist
+  // recargado las traiga. Se deriva de la tira: un solo origen, sin carreras.
+  const fotosPendientes = useMemo(() => {
+    const enServidor = new Map();
+    for (const e of checklist?.estancias || []) {
+      for (const p of e.puntos) enServidor.set(p.id, new Set(p.evidencias || []));
+    }
+    const porPunto = {};
+    for (const f of fotosLocales) {
+      if (f.punto == null || f.estado === "rechazada") continue;
+      if (f.estado === "subida" && enServidor.get(f.punto)?.has(f.servidorId)) continue;
+      porPunto[f.punto] = (porPunto[f.punto] || 0) + 1;
+    }
+    return porPunto;
+  }, [fotosLocales, checklist]);
 
   const actualizarPunto = (puntoId, cambios) =>
     setChecklist((actual) =>
@@ -493,13 +611,12 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
       /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
       navigator.maxTouchPoints > 1);
 
-  // Procesa archivo: calcula hash, intenta subir online y si falla guarda offline.
-  const processFile = async (file, { desdeCamara = true } = {}) => {
-    setCameraOpen(false);
-    setStatus({ type: "loading", text: "Calculando huella SHA-256…" });
+  // Toda foto va a la cola del móvil (PWA, sesión 3): huella y miniatura (en un Web
+  // Worker), guardar y pedir que se suba en segundo plano, de una en una. El operario no
+  // espera a la red y puede hacer la siguiente al momento. Devuelve si se guardó.
+  const processFile = async (file, destino = null, { desdeCamara = true } = {}) => {
     // Foto de un punto del checklist: su estancia manda
-    const punto = puntoFoto.current;
-    puntoFoto.current = null;
+    const punto = destino;
     const room = punto ? punto.estancia : estanciaElegida;
 
     if (!room) {
@@ -507,86 +624,76 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
         type: "error",
         text: "Selecciona una estancia antes de adjuntar evidencia.",
       });
-      return;
+      return false;
     }
 
+    setStatus({ type: "loading", text: "Preparando la foto…" });
+    // Solo esto decide si la foto está guardada: lo de después no puede decir lo
+    // contrario (el operario la repetiría y saldría dos veces en el acta)
+    let registro;
+    let id;
     try {
-      // Hash local para trazabilidad e integridad de la evidencia.
-      const hash = await calculateSHA256(file);
+      // Huella del original (lo que se sube y se sella) y miniatura solo para la interfaz
+      const { hash, miniatura } = await procesarFoto(file);
       // Hora de la foto según el dispositivo (#29): lastModified la fija la cámara
       // al crear el archivo; el servidor la guarda como dato declarado, no certificado.
       const capturedAt = desdeCamara ? horaDeArchivo(file) : null;
-
-      const formData = formularioEvidencia({
-        file,
+      registro = {
+        inspectionId,
         room,
         description: punto ? "" : description,
+        punto: punto?.id ?? null,
         hash,
+        file,
         capturedAt,
-        punto: punto?.id,
-      });
-
-      try {
-        const { data } = await api.post(`/inspecciones/${inspectionId}/evidencias/`, formData);
-        if (punto && data?.punto === punto.id) {
-          setChecklist((actual) =>
-            actual && {
-              ...actual,
-              estancias: actual.estancias.map((e) => ({
-                ...e,
-                puntos: e.puntos.map((p) =>
-                  p.id === punto.id ? { ...p, evidencias: [...(p.evidencias || []), data.id] } : p,
-                ),
-              })),
-            },
-          );
-        }
-        setStatus(
-          data?.aviso
-            ? { type: "info", text: `Foto subida, pero: ${data.aviso}` }
-            : { type: "success", text: "Evidencia subida y sellada correctamente." },
-        );
-      } catch (error) {
-        // Un rechazo del servidor (datos no válidos, inspección completada…) no se
-        // arregla reintentando: se avisa y se deja el texto para corregirlo
-        if (esRechazoDefinitivo(error)) {
-          setStatus({
-            type: "error",
-            text: `No se ha subido la foto: ${motivoDelRechazo(error)}`,
-          });
-          return;
-        }
-        // Si falla la subida, conservar evidencia local evita pérdida de datos.
-        await saveEvidenceOffline({
-          inspectionId,
-          room,
-          description: punto ? "" : description,
-          punto: punto?.id ?? null,
-          hash,
-          file,
-          capturedAt,
-          timestamp: new Date().toISOString(),
-          synced: false,
-        });
-        if (punto) setFotosPendientes((actual) => ({ ...actual, [punto.id]: (actual[punto.id] || 0) + 1 }));
-        setStatus({
-          type: "info",
-          text: "Sin conexión o error de red: evidencia guardada en el móvil. Aún no aparecerá en el PDF hasta sincronizar.",
-        });
-      }
-      if (punto) return;
-
-      setStep(1);
-      setRoom("");
-      setDescription("");
+        miniatura,
+        timestamp: new Date().toISOString(),
+        synced: false,
+      };
+      id = await saveEvidenceOffline(registro);
     } catch (e) {
-      // Hash o guardado en el móvil fallidos: no se limpia el formulario
-      console.error("No se pudo procesar la evidencia", e);
+      console.error("No se pudo guardar la foto en el móvil", e);
       setStatus({
         type: "error",
-        text: "Error al procesar la evidencia. Inténtalo de nuevo.",
+        text: "No se ha podido guardar la foto en el móvil. Inténtalo de nuevo.",
+      });
+      return false;
+    }
+
+    guardadas.current += 1;
+    if (!punto) setFotosDelDano((n) => n + 1);
+    try {
+      anadirFoto({ ...registro, id });
+    } catch (e) {
+      console.error("No se pudo añadir la foto a la tira", e);
+    }
+    setStatus({
+      type: "info",
+      text: navigator.onLine
+        ? `Foto guardada (${guardadas.current} en esta visita): se sube en segundo plano. Aparecerá en el acta cuando se suba.`
+        : `Foto guardada (${guardadas.current} en esta visita). Sin conexión: la foto queda en el móvil y se subirá cuando vuelva la red.`,
+    });
+    try {
+      onFotoGuardada?.();
+    } catch (e) {
+      console.error("No se pudo pedir la subida de la foto", e);
+    }
+    return true;
+  };
+
+  // Fin del daño en curso de «Otras fotos»: vuelve a elegir estancia
+  const terminarDano = () => {
+    if (fotosDelDano > 0) {
+      setStatus({
+        type: "info",
+        text: `Daño en ${estanciaElegida} terminado: ${fotosDelDano === 1 ? "1 foto" : `${fotosDelDano} fotos`}. Elige otra estancia.`,
       });
     }
+    enfocarEstancia.current = true;
+    setStep(1);
+    setRoom("");
+    setDescription("");
+    setFotosDelDano(0);
   };
 
   // En móvil abre la captura nativa; en desktop abre modal con preview en vivo.
@@ -603,6 +710,7 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
       return;
     }
 
+    setDestinoModal(destino);
     setCameraOpen(true);
   };
 
@@ -610,7 +718,7 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
   const handleNativeCapture = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      processFile(file);
+      processFile(file, puntoFoto.current);
     }
 
     e.target.value = "";
@@ -683,9 +791,10 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
       {/* Modal de cámara web (solo desktop/no-móvil). */}
       {cameraOpen && (
         <CameraModal
-          onCapture={processFile}
+          onCapture={(file, opciones) => processFile(file, destinoModal, opciones)}
           onClose={() => {
             puntoFoto.current = null;
+            setDestinoModal(null);
             setCameraOpen(false);
           }}
         />
@@ -714,6 +823,7 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
           <ChecklistFlow
             checklist={checklist}
             fotosPendientes={fotosPendientes}
+            fotosLocales={fotosLocales}
             onMarcar={marcar}
             onFoto={fotoDePunto}
           />
@@ -750,6 +860,7 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
                   Estancia a inspeccionar
                 </label>
                 <select
+                  ref={selectorEstancia}
                   id="estancia-libre"
                   value={estanciaElegida}
                   onChange={(e) => setRoom(e.target.value)}
@@ -845,9 +956,20 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
                 </span>
               </button>
 
+              {fotosDelDano > 0 && (
+                <button
+                  type="button"
+                  onClick={terminarDano}
+                  className="min-h-11 py-2.5 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 transition"
+                >
+                  Hecho: terminar con este daño ({fotosDelDano === 1 ? "1 foto" : `${fotosDelDano} fotos`})
+                </button>
+              )}
+
               <button
-                onClick={() => setStep(1)}
-                className="text-sm text-slate-600 hover:text-slate-900 transition"
+                type="button"
+                onClick={terminarDano}
+                className="min-h-11 text-sm text-slate-600 hover:text-slate-900 transition"
               >
                 ← Volver
               </button>
@@ -857,6 +979,17 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
           {/* Mensajes de estado del flujo (con checklist, van junto a él) */}
           {!checklist?.tiene_checklist && <AvisoEstado status={status} />}
         </div>
+      </div>
+      <div className="mt-3">
+        {errorFotos && (
+          <p role="alert" className="mb-2 text-sm text-red-700">
+            No se pudieron leer las fotos guardadas en este móvil: puede que la tira no las muestre todas.
+          </p>
+        )}
+        <TiraFotos
+          etiqueta="Otras fotos hechas en este móvil"
+          fotos={fotosLocales.filter((f) => f.punto == null)}
+        />
       </div>
       </section>
     </>
