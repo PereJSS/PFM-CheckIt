@@ -378,7 +378,7 @@ class AuthThrottleTest(APITestCase):
 
     def _login(self, username='u1', **extra):
         return self.client.post(
-            '/api/v1/auth/login/', {'username': username, 'password': 'mala'}, **extra
+            '/api/v1/auth/login/', {'username': username, 'password': 'mala'}, format='json', **extra
         )
 
     def test_login_returns_429_over_rate(self):

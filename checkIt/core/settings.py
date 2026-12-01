@@ -199,8 +199,12 @@ AUTH_USER_MODEL = 'users.User'
 
 # Configuración global de Django REST Framework
 REST_FRAMEWORK = {
+    # Dos modos (ADR-004, paso 2): Bearer JWT (hoy, el navegador) o cookie de sesión
+    # de Django (cuando haya dominio propio), que exige CSRF. JWT va primero: una
+    # petición con Bearer no pasa por el CSRF y una sin credenciales sigue dando 401
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated', # Cierra la API por defecto
@@ -283,6 +287,14 @@ CSRF_TRUSTED_ORIGINS = [
     'https://pfm-check-it.vercel.app',
 ]
 
+# Cookies de sesión y CSRF (ADR-004). Fuera de desarrollo solo viajan por HTTPS. La de
+# sesión es httpOnly y SameSite=Lax (valores por defecto); la de CSRF la lee el frontend.
+# La sesión dura 5 días fijos desde el login, el mismo plazo que un refresh token; no se
+# alarga con el uso, a diferencia del refresh, que rota (decidir en el paso 4 del ADR)
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_AGE = config('SESSION_COOKIE_AGE', default=5 * 24 * 3600, cast=int)
+
 # Celery
 CELERY_BROKER_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = config('REDIS_URL', default='redis://localhost:6379/0')
@@ -343,6 +355,12 @@ CELERY_BEAT_SCHEDULE = {
     # Refresh tokens caducados (registrados y anulados): ya no sirven y la tabla crecería sin fin
     'purgar-tokens-caducados': {
         'task': 'users.tasks.purgar_tokens_caducados',
+        'schedule': 24 * 3600.0,
+        'options': {'expires': 3600},
+    },
+    # Sesiones de Django caducadas: cada login abre una (ADR-004)
+    'purgar-sesiones-caducadas': {
+        'task': 'users.tasks.purgar_sesiones_caducadas',
         'schedule': 24 * 3600.0,
         'options': {'expires': 3600},
     },
