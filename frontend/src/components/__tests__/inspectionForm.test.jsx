@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../services/api", () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 vi.mock("../../services/offline", () => ({
+  MarcaDeOtroUsuarioError: class MarcaDeOtroUsuarioError extends Error {},
   getPendingEvidencesByInspection: vi.fn(),
   saveEvidenceOffline: vi.fn(),
   guardarMarcaOffline: vi.fn(),
@@ -149,6 +150,19 @@ describe("InspectionForm con checklist", () => {
       ),
     );
     expect(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /^Daño —/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("sin red, si otro usuario tiene una marca pendiente en el punto, lo dice y la deshace", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    api.patch.mockRejectedValue(new Error("Network Error"));
+    offline.guardarMarcaOffline.mockRejectedValue(
+      new offline.MarcaDeOtroUsuarioError("Hay una marca pendiente de otro usuario en este punto."),
+    );
+    await abrirCocina();
+    await userEvent.click(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /^OK —/ }));
+    expect(await screen.findByText(/marca pendiente de otro usuario/)).toBeTruthy();
+    expect(screen.queryByText(/Inténtalo de nuevo/)).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /^OK —/ }).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("si el servidor rechaza la marca, la deshace y dice por qué", async () => {

@@ -1,8 +1,12 @@
+from django.contrib.auth import get_user, login as django_login, logout as django_logout
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.parsers import JSONParser
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenBlacklistSerializer
 from rest_framework_simplejwt.views import TokenBlacklistView, TokenObtainPairView, TokenRefreshView
 from typing import cast
@@ -34,9 +38,23 @@ _401_TOKEN = OpenApiResponse(description='Refresh token no válido, caducado, ya
     parameters=[_RETRY_AFTER],
 )
 class ThrottledTokenObtainPairView(TokenObtainPairView):
-    """Login JWT con límite de peticiones (scope 'auth') contra fuerza bruta."""
+    """Login con límite de peticiones (scope 'auth') contra fuerza bruta. Devuelve el
+    JWT y además abre una sesión de Django (cookie httpOnly; ADR-004, paso 2)."""
     throttle_classes = [ScopedRateThrottle, LoginUsuarioThrottle]
     throttle_scope = 'auth_login'
+    # Solo JSON: un formulario de otra web no puede enviarlo sin CORS, así que no puede
+    # abrir en el navegador de la víctima la sesión de la cuenta del atacante (login CSRF)
+    parser_classes = [JSONParser]
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except TokenError as e:
+            raise InvalidToken(e.args[0])
+        # Rota la clave de sesión y el token CSRF; si había otro usuario, la vacía antes
+        django_login(request._request, serializer.user, backend='django.contrib.auth.backends.ModelBackend')
+        return Response(serializer.validated_data, status=status.HTTP_200_OK)
 
 
 @extend_schema(
@@ -56,19 +74,38 @@ class ThrottledTokenRefreshView(TokenRefreshView):
 @extend_schema(
     request=TokenBlacklistSerializer,
     responses={
-        200: OpenApiResponse(description='Sesión cerrada: el refresh queda anulado'),
-        400: OpenApiResponse(description='Falta el refresh token'),
+        200: OpenApiResponse(description='Sesión cerrada: el refresh queda anulado y la sesión de Django, cerrada'),
+        400: OpenApiResponse(description='Falta el refresh token y no hay sesión de Django'),
         401: OpenApiResponse(description='Refresh token no válido, caducado o ya anulado'),
+        403: OpenApiResponse(description='Cierre solo con la sesión de Django sin el token CSRF'),
         429: _429,
     },
     parameters=[_RETRY_AFTER],
 )
 class ThrottledLogoutView(TokenBlacklistView):
-    """Cierra la sesión en el servidor: anula el refresh token enviado. No exige el access
-    token (puede haber caducado); el refresh es la credencial. El access sigue valiendo
-    hasta que caduca."""
+    """Cierra la sesión en el servidor: anula el refresh token enviado y cierra la sesión
+    de Django. No exige el access token (puede haber caducado); el refresh es la
+    credencial. El access sigue valiendo hasta que caduca. Sin refresh, cierra la sesión
+    de Django si la hay, con el token CSRF (ADR-004, paso 2)."""
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth_logout'
+
+    def post(self, request, *args, **kwargs):
+        # Un cuerpo JSON que no es un objeto ([], null…) lo rechaza el serializer con 400
+        datos = request.data if hasattr(request.data, 'get') else {}
+        if not datos.get('refresh'):
+            # El usuario de la cookie de sesión: las vistas de SimpleJWT no autentican y
+            # DRF deja anónimo request._request.user
+            if get_user(request._request).is_authenticated:
+                # Sin esto, otra web podría cerrar la sesión del usuario
+                SessionAuthentication().enforce_csrf(request)
+                django_logout(request._request)
+                return Response(status=status.HTTP_200_OK)
+            return super().post(request, *args, **kwargs)  # 400: falta el refresh
+        # Si el refresh no vale, salta la excepción y la sesión sigue abierta
+        respuesta = super().post(request, *args, **kwargs)
+        django_logout(request._request)
+        return respuesta
 
 
 class ValidarInvitacionView(APIView):

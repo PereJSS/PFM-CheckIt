@@ -2,6 +2,7 @@
 // Se usa como respaldo cuando falla la subida al backend y para reintentar más tarde.
 
 import { openDB } from "idb";
+import { getUsuarioIdGuardado } from "./authStorage";
 import { esRechazoDefinitivo, motivoDelRechazo } from "./erroresSubida";
 
 // Inicializa/abre la base local y crea el almacén en la primera ejecución.
@@ -50,14 +51,26 @@ export function initDB() {
 
 export const EVENTO_BD_BLOQUEADA = "checkit-bd-bloqueada";
 
+// ── Dueño de cada elemento de la cola (ADR-004, paso 3) ─────────────────────
+// Cada foto y marca guarda el id del usuario de la sesión (usuarioId). Solo se sube y se
+// muestra con la sesión de ese usuario; las de otro se quedan en el móvil, sin subirse ni
+// borrarse, hasta que vuelva a entrar. Las guardadas antes de este cambio no tienen
+// dueño: las sube quien tenga la sesión, como antes (el servidor comprueba los permisos).
+const esDelUsuario = (item, usuarioId) => item.usuarioId == null || item.usuarioId === usuarioId;
+const esDeOtro = (item, usuarioId) => item.usuarioId != null && item.usuarioId !== usuarioId;
+
+// Error al guardar una marca en un punto con otra pendiente de otro usuario
+export class MarcaDeOtroUsuarioError extends Error {}
+
 // Guarda una evidencia localmente para no perderla cuando no hay conexión.
 // evidenceData suele incluir: inspectionId, room, description, hash, file, timestamp.
 export async function saveEvidenceOffline(evidenceData) {
   const db = await initDB();
-  await db.add("evidences", evidenceData);
+  await db.add("evidences", { ...evidenceData, usuarioId: getUsuarioIdGuardado() });
 }
 
-// Devuelve solo las evidencias todavía no sincronizadas.
+// Devuelve solo las evidencias todavía no sincronizadas, de cualquier usuario: el aviso
+// de actualización protege la cola entera.
 export async function getAllPendingEvidences() {
   const db = await initDB();
   const all = await db.getAll("evidences");
@@ -71,7 +84,8 @@ export async function getAllPendingEvidences() {
 export async function getRejectedEvidences() {
   const db = await initDB();
   const all = await db.getAll("evidences");
-  return all.filter((item) => item.rechazada === true);
+  const usuarioId = getUsuarioIdGuardado();
+  return all.filter((item) => item.rechazada === true && esDelUsuario(item, usuarioId));
 }
 
 // Devuelve false si el operario la descartó mientras se subía: no se resucita
@@ -100,10 +114,12 @@ export async function removeOfflineEvidence(id) {
 }
 
 // Filtra pendientes de una inspección concreta (útil antes de permitir completarla).
+// Solo las del usuario de la sesión: las de otro no puede subirlas ni le bloquean.
 export async function getPendingEvidencesByInspection(inspectionId) {
   const all = await getAllPendingEvidences();
+  const usuarioId = getUsuarioIdGuardado();
   return all.filter(
-    (item) => Number(item.inspectionId) === Number(inspectionId),
+    (item) => Number(item.inspectionId) === Number(inspectionId) && esDelUsuario(item, usuarioId),
   );
 }
 
@@ -123,12 +139,17 @@ export function syncPendingEvidences(uploadFn) {
 }
 
 async function sincronizar(uploadFn) {
-  const pending = await getAllPendingEvidences();
+  // Sin usuario en la sesión no se sube nada: no se sabría con qué cuenta
+  const usuarioId = getUsuarioIdGuardado();
+  const pending =
+    usuarioId === null ? [] : (await getAllPendingEvidences()).filter((e) => esDelUsuario(e, usuarioId));
   let syncedCount = 0;
   let failedCount = 0;
   const rejected = [];
 
   for (const evidence of pending) {
+    // Si la sesión cambia a mitad, lo que queda se subiría con la cuenta de otro
+    if (getUsuarioIdGuardado() !== usuarioId) break;
     try {
       await uploadFn(evidence);
       // Solo se borra tras confirmar subida para evitar pérdida de datos.
@@ -173,9 +194,19 @@ async function sincronizar(uploadFn) {
 // vez pueden terminar en cualquier orden
 export async function guardarMarcaOffline(marca) {
   const db = await initDB();
-  const fila = { ...marca, inspectionId: Number(marca.inspectionId), puntoId: Number(marca.puntoId) };
+  const fila = {
+    ...marca,
+    inspectionId: Number(marca.inspectionId),
+    puntoId: Number(marca.puntoId),
+    usuarioId: getUsuarioIdGuardado(),
+  };
   const tx = db.transaction("marcas", "readwrite");
   const actual = await tx.store.get([fila.inspectionId, fila.puntoId]);
+  // La clave es el punto: no se pisa la pendiente de otro usuario (se pierde si no)
+  if (actual && esDeOtro(actual, fila.usuarioId)) {
+    await tx.done;
+    throw new MarcaDeOtroUsuarioError("Hay una marca pendiente de otro usuario en este punto.");
+  }
   if (!actual || actual.marcadoEnDispositivo <= fila.marcadoEnDispositivo) {
     await tx.store.put(fila);
   }
@@ -188,15 +219,20 @@ export async function quitarMarcaOffline(inspectionId, puntoId, hasta) {
   const clave = [Number(inspectionId), Number(puntoId)];
   const tx = db.transaction("marcas", "readwrite");
   const actual = await tx.store.get(clave);
-  if (actual && actual.marcadoEnDispositivo <= hasta) await tx.store.delete(clave);
+  if (actual && !esDeOtro(actual, getUsuarioIdGuardado()) && actual.marcadoEnDispositivo <= hasta) {
+    await tx.store.delete(clave);
+  }
   await tx.done;
 }
 
+// Sin inspectionId, todas las de cualquier usuario (aviso de actualización); con él,
+// solo las del usuario de la sesión.
 export async function getMarcasPendientes(inspectionId) {
   const db = await initDB();
   const todas = await db.getAll("marcas");
   if (inspectionId == null) return todas;
-  return todas.filter((m) => m.inspectionId === Number(inspectionId));
+  const usuarioId = getUsuarioIdGuardado();
+  return todas.filter((m) => m.inspectionId === Number(inspectionId) && esDelUsuario(m, usuarioId));
 }
 
 let marcasEnCurso = null;
@@ -214,11 +250,14 @@ export function syncPendingMarcas(patchFn) {
 
 async function sincronizarMarcas(patchFn) {
   const db = await initDB();
-  const pendientes = await db.getAll("marcas");
+  const usuarioId = getUsuarioIdGuardado();
+  const pendientes =
+    usuarioId === null ? [] : (await db.getAll("marcas")).filter((m) => esDelUsuario(m, usuarioId));
   let syncedCount = 0;
   let failedCount = 0;
   const rejected = [];
   for (const marca of pendientes) {
+    if (getUsuarioIdGuardado() !== usuarioId) break;
     const clave = [marca.inspectionId, marca.puntoId];
     try {
       await patchFn(marca);

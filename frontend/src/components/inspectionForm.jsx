@@ -6,6 +6,7 @@ import {
   getPendingEvidencesByInspection,
   guardarChecklistCache,
   guardarMarcaOffline,
+  MarcaDeOtroUsuarioError,
   leerChecklistCache,
   quitarMarcaOffline,
   saveEvidenceOffline,
@@ -460,7 +461,14 @@ export default function InspectionForm({ inspectionId, recarga = 0 }) {
       } catch (e) {
         console.error("No se pudo guardar la marca en el móvil", e);
         if (esLaUltima()) actualizarPunto(id, anterior);
-        setStatus({ type: "error", text: "No se ha podido guardar la marca. Inténtalo de nuevo." });
+        setStatus({
+          type: "error",
+          // Reintentar no lo arregla: hay otra marca pendiente de otro usuario en el punto
+          text:
+            e instanceof MarcaDeOtroUsuarioError
+              ? `No se ha guardado la marca: ${e.message} Se subirá cuando ese usuario vuelva a entrar.`
+              : "No se ha podido guardar la marca. Inténtalo de nuevo.",
+        });
       }
       return;
     }

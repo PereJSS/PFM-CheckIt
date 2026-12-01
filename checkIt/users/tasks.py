@@ -1,6 +1,8 @@
 import logging
+from importlib import import_module
 
 from celery import shared_task
+from django.conf import settings
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
@@ -25,3 +27,12 @@ def purgar_tokens_caducados():
         borrados += OutstandingToken.objects.filter(pk__in=lote).delete()[0]
     logger.info('Refresh tokens caducados purgados: %s filas', borrados)
     return borrados
+
+
+@shared_task(name='users.tasks.purgar_sesiones_caducadas', ignore_result=True)
+def purgar_sesiones_caducadas():
+    """Borra las sesiones de Django caducadas (como `manage.py clearsessions`). Cada login
+    abre una (ADR-004, paso 2) y, sin esta limpieza, la tabla crecería sin fin."""
+    import_module(settings.SESSION_ENGINE).SessionStore.clear_expired()
+    logger.info('Sesiones caducadas purgadas')
+

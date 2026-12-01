@@ -1,6 +1,6 @@
 import { useState } from "react";
 import api from "../services/api";
-import { guardarRol, setAuthTokens } from "../services/authStorage";
+import { guardarRol, guardarUsuarioId, setAuthTokens } from "../services/authStorage";
 
 // Acepta roles legacy para evitar fallos de redirección por variantes de nombre.
 const isAdminRole = (role) => {
@@ -42,6 +42,8 @@ export default function Login() {
       const role = meResponse.data.role;
       // El de este usuario, no el de una sesión anterior en la misma pestaña (#15)
       guardarRol(String(role || "").trim().toUpperCase());
+      // Dueño de lo que este usuario guarde en la cola local (ADR-004, paso 3)
+      guardarUsuarioId(meResponse.data.id);
       window.location.href = isAdminRole(role) ? "/" : "/operario";
     } catch (err) {
       // 429: el interceptor de api.js ya trae un mensaje claro ("Demasiados intentos…").
