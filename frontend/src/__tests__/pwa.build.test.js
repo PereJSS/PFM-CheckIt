@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Construye la app y revisa el service worker generado: solo la aplicación precargada,
 // ninguna ruta de la API y ninguna estrategia de caché en tiempo de ejecución.
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +51,15 @@ describe("service worker construido", () => {
     const llamadas = sw.match(/skipWaiting\(\)/g) ?? [];
     expect(llamadas).toHaveLength(1);
     expect(sw).toMatch(/SKIP_WAITING[^}]*skipWaiting\(\)/);
+  });
+
+  it("el index.html cambia con las cabeceras de vercel.json", () => {
+    // El service worker guarda index.html con sus cabeceras y solo lo vuelve a pedir si cambia
+    // su contenido: sin esta huella, una app ya instalada seguiría con la CSP antigua
+    const { headers } = JSON.parse(readFileSync(join(raiz, "vercel.json"), "utf8"));
+    const huella = createHash("sha256").update(JSON.stringify(headers)).digest("hex").slice(0, 16);
+    const html = readFileSync(join(salida, "index.html"), "utf8");
+    expect(html).toContain(`<meta name="checkit-cabeceras" content="${huella}">`);
   });
 
   it("publica un manifiesto con iconos que existen", () => {

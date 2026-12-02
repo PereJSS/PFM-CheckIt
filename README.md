@@ -565,6 +565,14 @@ Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Ba
 
 Las dos rutas las sirve `core.salud.SaludMiddleware`, el primero de la lista: sin autenticación, sin throttle (que también usa Redis), fuera de OpenAPI y con `Cache-Control: no-store` y `nosniff`. En local sin `REDIS_URL` la caché es de memoria por proceso: la web no ve el latido del worker y `/healthz/celery` da siempre `sin_latido`. Con clientes reales, mover Celery a un **Background Worker** (mismo Build Command y variables, Start Command `celery -A core worker -B --loglevel=info`, **una sola instancia** para no duplicar beat) y dejar el web en `gunicorn core.wsgi`.
 
+### Frontend en Vercel: cabeceras de seguridad
+
+`frontend/vercel.json` pone a toda la aplicación una CSP estricta (`'self'`, sin scripts ni estilos en línea), `Referrer-Policy`, `X-Content-Type-Options`, `X-Frame-Options` y `Permissions-Policy`.
+
+- **Si cambia el dominio de la API** (`VITE_API_URL`) o el frontend llama a otro servicio, hay que añadir su origen a `connect-src`; si no, el navegador bloquea esas peticiones. Con `VITE_API_URL`, el build falla si falta.
+- `npx vite preview` responde con las mismas cabeceras, para probar la CSP en local. `npm run dev` no las lleva.
+- El build mete en `index.html` una huella de las cabeceras: sin ella, el service worker de las apps ya instaladas seguiría sirviendo las antiguas.
+
 ---
 
 ## Experiencia de uso en panel administrador
