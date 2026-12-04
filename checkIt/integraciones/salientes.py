@@ -272,8 +272,10 @@ def construir_payload(tipo, inspeccion, event_id):
 
 def _siguiente_secuencia(destino_id):
     """Siguiente número del destino. El UPDATE bloquea su fila hasta el commit: dos
-    despachos a la vez se ordenan y un rollback devuelve el número (sin huecos falsos)."""
-    WebhookDestino.objects.filter(pk=destino_id).update(ultima_secuencia=F('ultima_secuencia') + 1)
+    despachos a la vez se ordenan y un rollback devuelve el número (sin huecos falsos).
+    None si el destino ya no existe; si existe, ese bloqueo impide borrarlo hasta el commit."""
+    if not WebhookDestino.objects.filter(pk=destino_id).update(ultima_secuencia=F('ultima_secuencia') + 1):
+        return None
     return WebhookDestino.objects.filter(pk=destino_id).values_list('ultima_secuencia', flat=True).get()
 
 
@@ -435,6 +437,10 @@ def despachar_evento(evento_id):
             entregas = []
             for destino in _destinos_suscritos(evento.owner_id, evento.tipo, hasta=evento.creado):
                 secuencia = _siguiente_secuencia(destino.pk)
+                if secuencia is None:
+                    # Lo borraron después de leer la lista: los demás destinos reciben el evento igual
+                    logger.info("Destino %s borrado durante el despacho del evento %s: se omite", destino.pk, evento.pk)
+                    continue
                 entregas.append(EntregaWebhook.objects.create(
                     destino=destino, evento=evento.tipo, event_id=evento.event_id, evento_saliente=evento,
                     inspeccion_id=evento.inspeccion_id, secuencia=secuencia,

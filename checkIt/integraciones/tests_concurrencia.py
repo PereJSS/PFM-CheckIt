@@ -290,3 +290,20 @@ class DespachoConcurrenteTest(TransactionTestCase):
         self.assertEqual(self._secuencias(self.destino), [1, 2])
         primero.evento.refresh_from_db()
         self.assertEqual(primero.evento.estado, 'DESPACHADO')
+
+    def test_destino_borrado_por_otra_conexion_no_afecta_a_los_demas(self):
+        otro = self._destino('b')
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(antes=lambda: None if pausa.alcanzada.is_set() else pausa.parar())
+        with self.assertNoLogs('integraciones.salientes', level='ERROR'):
+            self._lanzar(despacho)
+            self._esperar_pausa(pausa)
+            # Ya ha leído los dos destinos, pero aún no ha bloqueado ninguno
+            self.destino.delete()
+            pausa.seguir.set()
+            self._terminar(despacho)
+
+        self.assertEqual([e.destino_id for e in despacho.entregas], [otro.pk])
+        self.assertEqual(self._secuencias(otro), [1])
+        self._assert_despachados(despacho.evento)

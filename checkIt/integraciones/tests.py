@@ -1469,6 +1469,29 @@ class BarridoOutboxTest(BaseSalientesTest):
         EventoSaliente.objects.filter(pk=evento.pk).update(creado=timezone.now() - hace)
         return evento
 
+    def test_destino_borrado_durante_el_despacho_no_afecta_a_los_demas(self, mock_encolar):
+        from . import salientes
+        otro = WebhookDestino.objects.create(owner=self.admin, url='https://otro.example.com/hook')
+        WebhookDestino.objects.filter(pk=otro.pk).update(creado=timezone.now() - timedelta(days=10))
+        evento = self._pendiente(timedelta(minutes=10))
+        original = salientes._destinos_suscritos
+
+        def leer_y_borrar(*args, **kwargs):
+            # El administrador borra el destino justo después de que el despacho lo lea
+            destinos = original(*args, **kwargs)
+            WebhookDestino.objects.filter(pk=self.destino.pk).delete()
+            return destinos
+        with patch('integraciones.salientes._destinos_suscritos', leer_y_borrar), \
+                self.assertNoLogs('integraciones.salientes', level='ERROR'), \
+                self.captureOnCommitCallbacks(execute=True):
+            entregas = salientes.despachar_evento(evento.pk)
+
+        self.assertEqual([(e.destino_id, e.secuencia) for e in entregas], [(otro.pk, 1)])
+        self.assertEqual(EntregaWebhook.objects.count(), 1)
+        mock_encolar.assert_called_once()
+        evento.refresh_from_db()
+        self.assertEqual((evento.estado, evento.intentos, evento.error), ('DESPACHADO', 0, ''))
+
     def test_despacha_los_pendientes_pasada_la_gracia(self, mock_encolar):
         from .salientes import despachar_pendientes
         evento = self._pendiente(timedelta(minutes=10))
