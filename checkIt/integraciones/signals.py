@@ -10,7 +10,7 @@ post_save congela el manifiesto antes de que aquí se emita inspeccion.completad
 import logging
 
 from django.db import transaction
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from inspecciones.models import Inspeccion
@@ -18,6 +18,7 @@ from inspecciones.signals import manifiesto_reabierto, manifiesto_sellado, pdf_l
 
 from .models import (
     EVENTO_INSPECCION_COMPLETADA, EVENTO_INSPECCION_REABIERTA, EVENTO_MANIFIESTO_SELLADO, EVENTO_PDF_LISTO,
+    WebhookDestino,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,3 +88,14 @@ def _emitir(tipo, inspeccion, extra=None):
     except Exception:
         # Con `extra`: es lo único que no se puede reconstruir (p. ej. la raíz reabierta)
         logger.exception("No se pudo emitir el webhook %s de la inspección %s (extra=%s)", tipo, inspeccion.pk, extra)
+
+
+@receiver(pre_delete, sender=WebhookDestino, dispatch_uid='integraciones_destino_pre_delete')
+def esperar_despacho_antes_de_borrar(sender, instance, using, **kwargs):
+    """
+    Un despacho que ya tomó el número de un destino lo tiene bloqueado hasta confirmar
+    su entrega. Django busca las entregas a borrar antes, pero las borra después de las
+    señales: bloqueando aquí, el borrado espera al despacho y se lleva también su entrega
+    (si no, falla por la clave ajena). Cubre la API, el admin y la cascada de un usuario.
+    """
+    list(WebhookDestino._base_manager.using(using).select_for_update().filter(pk=instance.pk).values_list('pk'))
