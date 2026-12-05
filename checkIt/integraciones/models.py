@@ -204,6 +204,9 @@ class EntregaWebhook(models.Model):
         constraints = [
             # Idempotencia del despacho: un evento del outbox se reparte una sola vez por destino
             models.UniqueConstraint(fields=['destino', 'evento_saliente'], name='entrega_unica_por_destino_y_evento'),
+            # Un número de secuencia por destino: un hueco o un duplicado confundiría al PMS.
+            # Las entregas anteriores a la secuencia (NULL) no chocan entre sí.
+            models.UniqueConstraint(fields=['destino', 'secuencia'], name='secuencia_unica_por_destino'),
         ]
 
     def __str__(self):
