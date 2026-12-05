@@ -3,7 +3,7 @@ import secrets
 import uuid
 
 from django.conf import settings
-from django.db import models, transaction
+from django.db import models
 from django.utils import timezone
 
 API_KEY_PREFIX = 'ck'
@@ -120,24 +120,6 @@ def generar_secreto_webhook():
     return f"{SECRETO_PREFIX}_{secrets.token_hex(32)}"
 
 
-def _esperar_despachos(manager, pks):
-    """Bloquea los destinos antes de borrarlos. Un despacho que ya tomó el número de uno
-    lo tiene bloqueado hasta confirmar su entrega: así el borrado espera a que termine y
-    se lleva también esa entrega (si no, el borrado falla por la clave ajena)."""
-    list(manager.select_for_update().filter(pk__in=pks).order_by('pk').values_list('pk', flat=True))
-
-
-class WebhookDestinoQuerySet(models.QuerySet):
-    def delete(self):
-        # Borrado masivo (acción del admin). El de un usuario en cascada no pasa por aquí
-        with transaction.atomic(using=self.db):
-            _esperar_despachos(self.model._base_manager.using(self.db), list(self.values_list('pk', flat=True)))
-            return super().delete()
-
-    delete.alters_data = True
-    delete.queryset_only = True
-
-
 class WebhookDestino(models.Model):
     """
     URL del PMS del cliente a la que CheckIt notifica eventos. El secreto se guarda
@@ -159,8 +141,6 @@ class WebhookDestino(models.Model):
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 
-    objects = WebhookDestinoQuerySet.as_manager()
-
     @property
     def secreto_prefijo(self):
         # Pista para identificarlo: últimos 4 caracteres (no reduce la entropía útil)
@@ -174,12 +154,6 @@ class WebhookDestino(models.Model):
                 f.name for f in self._meta.concrete_fields if not f.primary_key and f.name != 'ultima_secuencia'
             ]
         super().save(*args, **kwargs)
-
-    def delete(self, using=None, keep_parents=False):
-        # La API y el admin borran un destino así
-        with transaction.atomic(using=using):
-            _esperar_despachos(type(self)._base_manager.using(using), [self.pk])
-            return super().delete(using=using, keep_parents=keep_parents)
 
     def rotar_secreto(self):
         self.secreto = generar_secreto_webhook()
