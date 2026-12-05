@@ -25,24 +25,27 @@ const huellaCabeceras = {
   ],
 };
 
-// La URL de la API está en VITE_API_URL y su origen, en la CSP: si no coinciden, el navegador
-// bloquearía todas las peticiones. Mejor que falle el build que desplegar una app sin API
-const apiEnLaCsp = {
-  name: "checkit-api-en-la-csp",
+// La URL de la API (VITE_API_URL) y la de Sentry (VITE_SENTRY_DSN) tienen que estar en el
+// connect-src de la CSP: si no, el navegador bloquearía todas las peticiones a la API o todos
+// los avisos de error. Mejor que falle el build que desplegar una app sin API o sin avisos
+const conexionesEnLaCsp = {
+  name: "checkit-conexiones-en-la-csp",
   apply: "build",
   configResolved({ env }) {
-    if (!/^https?:/.test(env.VITE_API_URL ?? "")) return;
-    const { origin } = new URL(env.VITE_API_URL);
     const csp = globales.find((h) => h.key === "Content-Security-Policy").value;
-    const conexiones = csp.split(";").find((d) => d.trim().startsWith("connect-src "));
-    if (!conexiones?.trim().split(/\s+/).includes(origin)) {
-      throw new Error(`VITE_API_URL apunta a ${origin}, que no está en connect-src (vercel.json)`);
+    const permitidos = csp.split(";").find((d) => d.trim().startsWith("connect-src "))?.trim().split(/\s+/) ?? [];
+    for (const variable of ["VITE_API_URL", "VITE_SENTRY_DSN"]) {
+      if (!/^https?:/.test(env[variable] ?? "")) continue;
+      const { origin } = new URL(env[variable]);
+      if (!permitidos.includes(origin)) {
+        throw new Error(`${variable} apunta a ${origin}, que no está en connect-src (vercel.json)`);
+      }
     }
   },
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), huellaCabeceras, apiEnLaCsp, VitePWA(opcionesPWA)],
+  plugins: [react(), tailwindcss(), huellaCabeceras, conexionesEnLaCsp, VitePWA(opcionesPWA)],
   // `vite preview` responde con las cabeceras de producción: así la CSP se prueba en local
   preview: { headers: Object.fromEntries(globales.map((h) => [h.key, h.value])) },
   server: {

@@ -33,3 +33,5 @@ drf-spectacular==0.27.2
 # Fotos y PDF en un bucket S3 compatible (Cloudflare R2) si hay AWS_STORAGE_BUCKET_NAME
 django-storages[s3]==1.14.6
 boto3==1.43.114
+# Errores y trazas en Sentry (región UE) si hay SENTRY_DSN; sin datos personales (core/observabilidad.py)
+sentry-sdk[django,celery]==3.0.2

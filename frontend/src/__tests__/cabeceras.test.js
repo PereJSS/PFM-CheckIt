@@ -24,8 +24,12 @@ describe("Content-Security-Policy", () => {
     }
   });
 
-  it("solo conecta con la propia aplicación y con la API de producción", () => {
-    expect(csp["connect-src"]).toEqual(["'self'", "https://pfm-checkit.onrender.com"]);
+  it("solo conecta con la propia aplicación, la API de producción y Sentry (región UE)", () => {
+    expect(csp["connect-src"]).toEqual([
+      "'self'",
+      "https://pfm-checkit.onrender.com",
+      "https://o4512549422497792.ingest.de.sentry.io",
+    ]);
   });
 
   it("admite las miniaturas locales, que son blob:, y ninguna imagen de terceros", () => {
@@ -79,5 +83,25 @@ describe("build con VITE_API_URL", () => {
   it("admite la API de producción y una ruta relativa", async () => {
     await expect(configurar("https://pfm-checkit.onrender.com/api/v1")).resolves.toBeTruthy();
     await expect(configurar("/api/v1")).resolves.toBeTruthy();
+  });
+});
+
+describe("build con VITE_SENTRY_DSN", () => {
+  const raiz = fileURLToPath(new URL("../..", import.meta.url));
+  const configurar = (dsn) => {
+    vi.stubEnv("VITE_SENTRY_DSN", dsn);
+    return resolveConfig({ root: raiz, logLevel: "silent" }, "build");
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("falla si la CSP no deja enviar los errores a ese Sentry", async () => {
+    await expect(configurar("https://clave@o1.ingest.us.sentry.io/1")).rejects.toThrow(/VITE_SENTRY_DSN.*connect-src/);
+  });
+
+  it("admite el Sentry de la CSP y un build sin DSN", async () => {
+    await expect(
+      configurar("https://clave-publica@o4512549422497792.ingest.de.sentry.io/1"),
+    ).resolves.toBeTruthy();
+    await expect(configurar("")).resolves.toBeTruthy();
   });
 });

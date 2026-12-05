@@ -404,3 +404,16 @@ TSA_MANIFIESTO_CLAVE_CLIENTE = config('TSA_MANIFIESTO_CLAVE_CLIENTE', default=''
 TSA_MANIFIESTO_CERT = config('TSA_MANIFIESTO_CERT', default='')
 TSA_MANIFIESTO_POLITICA = config('TSA_MANIFIESTO_POLITICA', default='')
 TSA_MANIFIESTO_CUALIFICADA = config('TSA_MANIFIESTO_CUALIFICADA', default=False, cast=bool)
+
+# --- Sentry (core/observabilidad.py): errores y trazas sin datos personales, región UE ---
+# Sin SENTRY_DSN no se activa (local, CI); en los tests nunca. La versión es el commit
+# que despliega Render.
+if not TESTING:
+    from core.observabilidad import configurar_sentry  # noqa: E402
+
+    configurar_sentry(
+        config('SENTRY_DSN', default=''),
+        entorno=config('SENTRY_ENVIRONMENT', default='production'),
+        version=config('RENDER_GIT_COMMIT', default='') or None,
+        muestreo_trazas=config('SENTRY_TRACES_SAMPLE_RATE', default='0.1'),
+    )
