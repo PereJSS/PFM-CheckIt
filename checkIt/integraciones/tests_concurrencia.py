@@ -57,6 +57,39 @@ class Despacho(threading.Thread):
             self.conectado.set()
 
 
+class Borrado(threading.Thread):
+    """Borra un destino en un hilo, con su propia conexión: con destino.delete() como la
+    API y el admin, o con queryset.delete() como la acción de borrado masivo del admin."""
+
+    def __init__(self, destino, masivo=False):
+        super().__init__(daemon=True)
+        self.destino = destino
+        self.masivo = masivo
+        self.salida = threading.Event()
+        self.pid = None
+        self.conectado = threading.Event()
+        self.error = None
+
+    def run(self):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET lock_timeout = '{PLAZO}s'")
+                cursor.execute('SELECT pg_backend_pid()')
+                self.pid = cursor.fetchone()[0]
+            self.conectado.set()
+            if not self.salida.wait(PLAZO):
+                raise TimeoutError('Nadie dio la salida')
+            if self.masivo:
+                WebhookDestino.objects.filter(pk=self.destino.pk).delete()
+            else:
+                WebhookDestino.objects.get(pk=self.destino.pk).delete()
+        except BaseException as exc:
+            self.error = exc
+        finally:
+            connection.close()
+            self.conectado.set()
+
+
 class Pausa:
     """Punto de parada: el hilo avisa de que ha llegado y espera a que le dejen seguir."""
 
@@ -306,4 +339,30 @@ class DespachoConcurrenteTest(TransactionTestCase):
 
         self.assertEqual([e.destino_id for e in despacho.entregas], [otro.pk])
         self.assertEqual(self._secuencias(otro), [1])
+        self._assert_despachados(despacho.evento)
+
+    def test_borrar_un_destino_que_el_despacho_tiene_bloqueado_no_falla(self):
+        self._borrar_destino_bloqueado(masivo=False)
+
+    def test_el_borrado_masivo_de_un_destino_bloqueado_no_falla(self):
+        self._borrar_destino_bloqueado(masivo=True)
+
+    def _borrar_destino_bloqueado(self, masivo):
+        # El despacho ya tomó el número (destino bloqueado) pero aún no creó la entrega;
+        # el borrado espera el bloqueo y, al seguir, debe llevarse también esa entrega
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(despues=pausa.parar)
+        borrado = Borrado(self.destino, masivo=masivo)
+        self._lanzar(despacho)
+        self._esperar_pausa(pausa)
+        self._lanzar(borrado)
+        borrado.salida.set()
+        self._esperar_bloqueado(borrado, por=despacho)
+        pausa.seguir.set()
+        self._terminar(despacho, borrado)
+
+        self.assertEqual(len(despacho.entregas), 1)
+        self.assertFalse(WebhookDestino.objects.filter(pk=self.destino.pk).exists())
+        self.assertFalse(EntregaWebhook.objects.exists())
         self._assert_despachados(despacho.evento)
