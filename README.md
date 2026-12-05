@@ -219,6 +219,8 @@ El proyecto usa python-decouple. Variables disponibles:
 | `TSA_CUALIFICADA` | No | `True` solo si la TSA es un prestador cualificado eIDAS; se refleja en el PDF (por defecto `False`) |
 | `TSA_MANIFIESTO_URL` | No | TSA (idealmente cualificada) para la raíz Merkle de cada inspección y para el sello de la firma del PDF. Vacía: se usa la TSA de las fotos con toda su configuración |
 | `TSA_MANIFIESTO_TIMEOUT`, `_USUARIO`, `_PASSWORD`, `_CERT_CLIENTE`, `_CLAVE_CLIENTE`, `_CERT`, `_POLITICA`, `_CUALIFICADA` | No | Igual que las `TSA_*` anteriores, para esa TSA (timeout por defecto `10`) |
+| `SENTRY_DSN` | No | DSN del proyecto de Sentry del backend. Vacía: sin Sentry (ver «Errores en Sentry») |
+| `SENTRY_ENVIRONMENT` / `SENTRY_TRACES_SAMPLE_RATE` | No | Entorno de los eventos (por defecto `production`) y fracción de peticiones con traza (por defecto `0.1`) |
 | `PDF_SIGNING_PKCS12_PATH` / `PDF_SIGNING_PKCS12_PASSWORD` | No | Sello de empresa en PKCS#12 (`.p12`/`.pfx`). Si se define, sustituye a `PDF_SIGNING_KEY_PATH` + `PDF_SIGNING_CERT_PATH` |
 | `PDF_FIRMA_SELLO_TIEMPO` | No | Añade a la firma del PDF un sello de la TSA del manifiesto (PAdES-B-T; por defecto `true`). Si la TSA no responde, se firma sin sello y se avisa en el log |
 | `TSA_RESELLO_BATCH_SIZE` | No        | Máximo de evidencias sin sello que reintenta cada ejecución de la tarea periódica (por defecto `20`) |
@@ -565,11 +567,23 @@ Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Ba
 
 Las dos rutas las sirve `core.salud.SaludMiddleware`, el primero de la lista: sin autenticación, sin throttle (que también usa Redis), fuera de OpenAPI y con `Cache-Control: no-store` y `nosniff`. En local sin `REDIS_URL` la caché es de memoria por proceso: la web no ve el latido del worker y `/healthz/celery` da siempre `sin_latido`. Con clientes reales, mover Celery a un **Background Worker** (mismo Build Command y variables, Start Command `celery -A core worker -B --loglevel=info`, **una sola instancia** para no duplicar beat) y dejar el web en `gunicorn core.wsgi`.
 
+### Errores en Sentry
+
+Backend y frontend envían los errores y el 10 % de las trazas a Sentry (plan gratuito, región UE), solo si hay DSN: `SENTRY_DSN` en Render y `VITE_SENTRY_DSN` en Vercel (proyectos `checkit-server` y `checkit-frontend`). Sin Session Replay: grabaría las fotos de las inspecciones.
+
+Sin datos personales, comprobado por `core/tests_observabilidad.py` con un error real que lleva de todo:
+
+- **Backend** (`core/observabilidad.py`): sin usuario, cookies, cabeceras (salvo `Content-Type`), cuerpos, parámetros de las URL, variables locales, valores de las consultas SQL, logs ni mensajes de las excepciones (solo el tipo y la traza); de las peticiones salientes (webhooks, R2), solo el host. Las versiones nuevas del SDK cambian lo que se recoge por defecto: al actualizarlo, pasar ese test.
+- **Frontend** (`src/observabilidad.js`): sin IP, cabeceras, cookies ni textos de la consola; las URL de eventos, migas y spans, sin parámetros.
+- **Sentry deduce la ciudad de la IP** de quien envía el evento aunque no la guarde: lo quita la regla de *Advanced Data Scrubbing* de cada proyecto `[Remove] [Anything] from [$user.geo.**]`, junto a *Data Scrubber* e *IP Addresses* activados.
+
+Si Sentry no arranca (DSN mal escrito, opción que cambie con el SDK), la aplicación sigue sin él y lo deja en el log.
+
 ### Frontend en Vercel: cabeceras de seguridad
 
 `frontend/vercel.json` pone a toda la aplicación una CSP estricta (`'self'`, sin scripts ni estilos en línea), `Referrer-Policy`, `X-Content-Type-Options`, `X-Frame-Options` y `Permissions-Policy`.
 
-- **Si cambia el dominio de la API** (`VITE_API_URL`) o el frontend llama a otro servicio, hay que añadir su origen a `connect-src`; si no, el navegador bloquea esas peticiones. Con `VITE_API_URL`, el build falla si falta.
+- **Si cambia el dominio de la API** (`VITE_API_URL`) o el frontend llama a otro servicio, hay que añadir su origen a `connect-src`; si no, el navegador bloquea esas peticiones. Con `VITE_API_URL` o `VITE_SENTRY_DSN`, el build falla si falta su origen.
 - `npx vite preview` responde con las mismas cabeceras, para probar la CSP en local. `npm run dev` no las lleva.
 - El build mete en `index.html` una huella de las cabeceras: sin ella, el service worker de las apps ya instaladas seguiría sirviendo las antiguas.
 

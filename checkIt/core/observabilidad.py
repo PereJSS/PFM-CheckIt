@@ -1,0 +1,127 @@
+"""
+Sentry (región UE): errores y una muestra de trazas del backend y de Celery, sin datos
+personales ni contenido de las inspecciones. Solo se activa si hay SENTRY_DSN.
+
+El SDK 3 recoge por defecto el usuario, los cuerpos, las cookies, las cabeceras, los
+parámetros y las variables locales; aquí se apaga todo explícitamente. Lo que queda: el
+tipo del error (sin su mensaje), la traza con el código fuente, la URL sin parámetros, el
+método, el Content-Type, las consultas SQL parametrizadas (sin valores) y, de las peticiones
+salientes, solo el host. Los logs de la aplicación no se envían.
+
+Sentry deduce la ciudad de la IP que envía el evento aunque no la guarde: la quita la regla
+de limpieza avanzada de cada proyecto ([Remove] [Anything] from [$user.geo.**]), no el SDK.
+"""
+import logging
+from urllib.parse import urlsplit
+
+import sentry_sdk
+from sentry_sdk.integrations.celery import CeleryIntegration
+from sentry_sdk.integrations.django import DjangoIntegration
+from sentry_sdk.integrations.logging import LoggingIntegration
+
+SIN_DATOS_PERSONALES = {
+    'user_info': False,
+    'cookies': {'mode': 'off'},
+    # Solo el Content-Type: Authorization, X-Forwarded-For (IP), Cookie… se filtran
+    'http_headers': {'request': {'mode': 'allowlist', 'terms': ['content-type']}},
+    'http_bodies': [],
+    'url_query_params': {'mode': 'off'},
+    'stack_frame_variables': False,
+    # La doc dice que los valores de las consultas nunca se envían, pero el SDK 3.0.2 los
+    # pone en las migas y en las trazas como db.params (usuario, email, hash, sesión).
+    # Esta es la defensa que cuenta (sin ella salen en las trazas); el filtro de migas es
+    # solo un segundo seguro para los errores
+    'database_query_data': False,
+    # Argumentos de las tareas de Celery (son PKs, pero no hacen falta)
+    'queues': False,
+    'graphql': {'document': False, 'variables': False},
+    'gen_ai': {'inputs': False, 'outputs': False},
+    'mcp': {'inputs': False, 'outputs': False},
+}
+
+
+def _solo_origen(url):
+    """https://hooks.example/T0K3N?x=1 → https://hooks.example: la ruta de un webhook suele
+    llevar su token, y la URL la escribe el cliente."""
+    if not isinstance(url, str):
+        return url
+    partes = urlsplit(url)
+    return f'{partes.scheme}://{partes.hostname}' + (f':{partes.port}' if partes.port else '')
+
+
+def _sin_valores_sql(miga, _pista):
+    """Ninguna miga sale con valores de una consulta SQL (segundo seguro) ni con la ruta de
+    una petición saliente."""
+    datos = miga.get('data')
+    if isinstance(datos, dict):
+        datos.pop('db.params', None)
+        if miga.get('category') == 'httplib':
+            for clave in ('url', 'url.full'):
+                if clave in datos:
+                    datos[clave] = _solo_origen(datos[clave])
+    return miga
+
+
+def _sin_mensajes(evento, _pista):
+    """Del error se envían el tipo y la traza, no el mensaje: puede llevar datos (un
+    IntegrityError de Postgres incluye los valores repetidos; una ValidationError, lo escrito)."""
+    for excepcion in (evento.get('exception') or {}).get('values') or []:
+        excepcion.pop('value', None)
+    return evento
+
+
+def _valor(atributo):
+    return atributo.get('value') if isinstance(atributo, dict) else atributo
+
+
+def _span_sin_rutas_salientes(span, _pista=None):
+    """Las peticiones salientes (webhooks, R2) solo con el host: ni la ruta ni los parámetros."""
+    atributos = span.get('attributes') or {}
+    if _valor(atributos.get('sentry.op')) != 'http.client':
+        return span
+    for clave, atributo in list(atributos.items()):
+        if 'query' in clave:
+            del atributos[clave]
+        elif 'url' in clave:
+            if isinstance(atributo, dict):
+                atributo['value'] = _solo_origen(atributo.get('value'))
+            else:
+                atributos[clave] = _solo_origen(atributo)
+    metodo, _, url = span.get('name', '').partition(' ')
+    span['name'] = f'{metodo} {_solo_origen(url)}' if url else metodo
+    return span
+
+
+def opciones_sentry(entorno='production', version=None, muestreo_trazas=0.1):
+    return {
+        'environment': entorno,
+        'release': version or None,
+        'traces_sample_rate': float(muestreo_trazas),
+        'data_collection': SIN_DATOS_PERSONALES,
+        # Doble seguro además de http_bodies=[]
+        'max_request_body_size': 'never',
+        'before_breadcrumb': _sin_valores_sql,
+        'before_send': _sin_mensajes,
+        'before_send_span': _span_sin_rutas_salientes,
+        'integrations': [
+            DjangoIntegration(), CeleryIntegration(),
+            # Los logs llevan el texto formateado: ni eventos, ni migas, ni logs de Sentry
+            LoggingIntegration(level=None, event_level=None, breadcrumb_level=None),
+        ],
+    }
+
+
+def configurar_sentry(dsn, entorno='production', version=None, muestreo_trazas=0.1, **extra):
+    """Inicia Sentry si hay DSN. `extra` es para los tests (transporte en memoria).
+
+    Se llama al importar settings (web, Celery, migrate): un DSN mal escrito o una opción que
+    cambie al actualizar el SDK no debe tumbar la aplicación, solo dejarla sin Sentry.
+    """
+    if not dsn or not dsn.strip():
+        return False
+    try:
+        sentry_sdk.init(dsn=dsn.strip(), **opciones_sentry(entorno, version, muestreo_trazas), **extra)
+    except Exception:
+        logging.getLogger(__name__).exception('Sentry no se pudo iniciar: la aplicación sigue sin él')
+        return False
+    return True
