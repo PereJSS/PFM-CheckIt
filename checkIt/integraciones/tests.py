@@ -1419,6 +1419,30 @@ class OutboxTest(BaseSalientesTest):
             self.assertEqual(despachar_evento(evento.pk), [])
         self.assertTrue(any('anotar el fallo' in m for m in logs.output))
 
+    def test_un_fallo_anotado_tarde_no_toca_un_evento_ya_despachado_por_otro(self, mock_encolar):
+        # Este despacho falla y, entre su rollback y la anotación del fallo, otro proceso
+        # (el barrido) despacha el mismo evento: el fallo no debe sumar intento ni descartarlo
+        from . import salientes
+        evento = self._registrar_sin_despachar()
+        EventoSaliente.objects.filter(pk=evento.pk).update(intentos=MAX_INTENTOS_DESPACHO - 1)
+        anotar_fallo = salientes._fallo_despacho
+        destinos = salientes._destinos_suscritos
+
+        def otro_despacha_antes(evento_id, exc):
+            with patch('integraciones.salientes._destinos_suscritos', side_effect=destinos), \
+                    self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(len(despachar_evento(evento_id)), 1)
+            anotar_fallo(evento_id, exc)
+        with patch('integraciones.salientes._destinos_suscritos', side_effect=RuntimeError('boom')), \
+                patch('integraciones.salientes._fallo_despacho', side_effect=otro_despacha_antes), \
+                self.assertLogs('integraciones.salientes', level='ERROR'):
+            self.assertEqual(despachar_evento(evento.pk), [])
+        evento.refresh_from_db()
+        self.assertEqual(
+            (evento.estado, evento.intentos, evento.error), (EventoSaliente.Estado.DESPACHADO, MAX_INTENTOS_DESPACHO - 1, ''),
+        )
+        self.assertEqual(EntregaWebhook.objects.get().evento_saliente_id, evento.pk)
+
     def test_datos_no_serializables_se_guardan_como_null(self, mock_encolar):
         with patch('integraciones.salientes.construir_datos', return_value={'x': object()}), \
                 self.assertLogs('integraciones.salientes', level='ERROR'):
@@ -1627,6 +1651,24 @@ class SecuenciaTest(BaseSalientesTest):
         self.assertEqual((self.destino.nombre, self.destino.ultima_secuencia), ('Renombrado', 1))
         self._emitir()
         self.assertEqual(EntregaWebhook.objects.order_by('-pk').first().secuencia, 2)
+
+    def test_la_bd_rechaza_una_secuencia_repetida_en_el_mismo_destino(self, mock_encolar):
+        from django.db import IntegrityError, transaction
+        self._emitir()
+        entrega = EntregaWebhook.objects.get()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            EntregaWebhook.objects.create(
+                destino=entrega.destino, evento=entrega.evento, event_id=uuid4(), secuencia=entrega.secuencia,
+            )
+        # El mismo número en otro destino sí vale: cada destino lleva su cuenta
+        otro = WebhookDestino.objects.create(owner=self.admin, url='https://b.example.com/hook')
+        EntregaWebhook.objects.create(destino=otro, evento=entrega.evento, event_id=uuid4(), secuencia=1)
+
+    def test_las_entregas_sin_secuencia_anteriores_no_chocan(self, mock_encolar):
+        # Las entregas anteriores a la 0004 tienen secuencia NULL: puede haber muchas por destino
+        for _ in range(2):
+            EntregaWebhook.objects.create(destino=self.destino, evento='inspeccion.completada', event_id=uuid4())
+        self.assertEqual(EntregaWebhook.objects.filter(destino=self.destino, secuencia__isnull=True).count(), 2)
 
 
 @patch('integraciones.tasks.entregar_webhook.apply_async')
