@@ -18,7 +18,9 @@ from wsgiref.util import setup_testing_defaults
 
 import requests
 import sentry_sdk
+from django.core.signals import request_finished, request_started
 from django.core.wsgi import get_wsgi_application
+from django.db import close_old_connections
 from django.http import HttpResponse
 from django.test import TestCase, override_settings
 from django.urls import path
@@ -106,6 +108,11 @@ class SentrySinDatosPersonalesTest(TestCase):
         self.assertTrue(configurar_sentry(DSN_FALSO, muestreo_trazas=1.0, transport=self.transporte))
         self.addCleanup(_sin_sentry)
         self.app = get_wsgi_application()
+        # Como el cliente de pruebas de Django: el WSGI real cierra la conexión al empezar y al
+        # acabar cada petición, y dentro de la transacción del test eso la rompe (en Postgres)
+        for senal in (request_started, request_finished):
+            senal.disconnect(close_old_connections)
+            self.addCleanup(senal.connect, close_old_connections)
         webhook = http.server.HTTPServer(('127.0.0.1', 0), _Webhook)
         threading.Thread(target=webhook.serve_forever, daemon=True).start()
         self.addCleanup(webhook.server_close)
