@@ -29,7 +29,10 @@ from sentry_sdk.transport import Transport
 
 from users.models import User
 
-from .observabilidad import _sin_valores_sql, _span_sin_rutas_salientes, configurar_sentry, opciones_sentry
+from .observabilidad import (
+    RUTAS_SIN_TRAZAS, _muestreador, _sin_valores_sql, _span_sin_rutas_salientes, configurar_sentry, opciones_sentry,
+)
+from .salud import RUTA_CELERY, RUTA_WEB
 
 DSN_FALSO = 'https://clave@o1.ingest.de.sentry.io/1'
 SECRETOS = (
@@ -161,6 +164,16 @@ class SentrySinDatosPersonalesTest(TestCase):
         # El SDK 3.0.2 mete los valores de las consultas SQL en las migas (db.params)
         self.assertNotIn('db.params', texto)
 
+    def test_las_rutas_de_salud_no_generan_trazas(self):
+        # Render y el monitor las llaman cada pocos segundos: gastarían la cuota de trazas
+        for ruta in (RUTA_WEB, RUTA_CELERY):
+            self._llamar(ruta)
+        # Solo quedan los recuentos de sesiones (peticiones por minuto, sin datos)
+        self.assertEqual(self.transporte.tipos(), {'sessions'})
+        # El resto de peticiones sí (aquí el muestreo es del 100 %)
+        self._llamar('/sana/')
+        self.assertIn('span', self.transporte.tipos())
+
     def test_una_peticion_sin_error_no_envia_eventos_ni_datos(self):
         self.assertEqual(self._llamar('/sana/'), '200 OK')
         self.assertEqual(self.transporte.eventos(), [])
@@ -205,7 +218,22 @@ class ConfiguracionTest(TestCase):
             self.assertFalse(configurar_sentry(DSN_FALSO))
         with self.assertLogs('core.observabilidad', level='ERROR'):
             self.assertFalse(configurar_sentry(DSN_FALSO, muestreo_trazas='diez'))
+        for fuera_de_rango in ('5', '-0.1', 'nan'):
+            with self.subTest(muestreo=fuera_de_rango), self.assertLogs('core.observabilidad', level='ERROR'):
+                self.assertFalse(configurar_sentry(DSN_FALSO, muestreo_trazas=fuera_de_rango))
         self.assertFalse(sentry_sdk.get_client().is_active())
+
+    def test_el_muestreo_descarta_las_rutas_de_salud_y_respeta_al_padre(self):
+        # Las rutas son las del middleware de salud (no se importa: settings carga este módulo)
+        self.assertEqual(set(RUTAS_SIN_TRAZAS), {RUTA_WEB, RUTA_CELERY})
+        muestrear = _muestreador(0.1)
+        self.assertEqual(muestrear({'wsgi_environ': {'PATH_INFO': '/healthz'}, 'parent_sampled': True}), 0)
+        self.assertEqual(muestrear({'wsgi_environ': {'PATH_INFO': '/api/v1/'}, 'parent_sampled': None}), 0.1)
+        # Sin petición (tareas de Celery): el muestreo normal
+        self.assertEqual(muestrear({'parent_sampled': None}), 0.1)
+        # Si quien llama ya decidió (cabecera sentry-trace), se sigue su decisión
+        self.assertEqual(muestrear({'wsgi_environ': {'PATH_INFO': '/api/v1/'}, 'parent_sampled': False}), 0)
+        self.assertEqual(muestrear({'wsgi_environ': {'PATH_INFO': '/api/v1/'}, 'parent_sampled': True}), 1)
 
     def test_las_migas_no_llevan_valores_sql(self):
         miga = {'category': 'query', 'data': {'db.params': ['secreto'], 'db.paramstyle': 'format'}}
