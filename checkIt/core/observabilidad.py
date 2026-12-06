@@ -92,11 +92,38 @@ def _span_sin_rutas_salientes(span, _pista=None):
     return span
 
 
+# Las de core/salud.py (importarlo desde settings cargaría django.http antes de tiempo).
+# Render y el monitor externo las llaman cada pocos segundos: eran la mayoría de las
+# trazas y gastaban la cuota del plan gratuito
+RUTAS_SIN_TRAZAS = ('/healthz', '/healthz/celery')
+
+
+def _muestreador(muestreo):
+    def muestrear(contexto):
+        # Viene en las peticiones web (WSGI; con ASGI habría que mirar otra clave); las tareas
+        # de Celery no lo tienen. Las rutas de salud se descartan aunque quien llama pida traza
+        if (contexto.get('wsgi_environ') or {}).get('PATH_INFO') in RUTAS_SIN_TRAZAS:
+            return 0
+        # Si quien llama ya decidió (cabecera sentry-trace), se sigue su decisión: lo que
+        # hace el SDK sin traces_sampler
+        padre = contexto.get('parent_sampled')
+        if padre is not None:
+            return float(padre)
+        return muestreo
+    return muestrear
+
+
 def opciones_sentry(entorno='production', version=None, muestreo_trazas=0.1):
+    muestreo = float(muestreo_trazas)
+    # Si no, el SDK descartaría cada traza con un aviso; así configurar_sentry lo avisa una vez
+    if not 0 <= muestreo <= 1:
+        raise ValueError(f'SENTRY_TRACES_SAMPLE_RATE debe estar entre 0 y 1: {muestreo_trazas!r}')
     return {
         'environment': entorno,
         'release': version or None,
-        'traces_sample_rate': float(muestreo_trazas),
+        # Con traces_sampler no decide el muestreo, pero activa las trazas en el SDK
+        'traces_sample_rate': muestreo,
+        'traces_sampler': _muestreador(muestreo),
         'data_collection': SIN_DATOS_PERSONALES,
         # Doble seguro además de http_bodies=[]
         'max_request_body_size': 'never',
