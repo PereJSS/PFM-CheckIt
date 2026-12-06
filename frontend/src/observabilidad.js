@@ -39,6 +39,18 @@ function migaSinDatos(miga) {
   return miga;
 }
 
+// Fallos que la app sortea sin que el usuario lo note (p. ej. el worker de las fotos): un aviso
+// con un mensaje fijo, sin el error original, que puede llevar cualquier dato. Sin Sentry
+// iniciado, captureMessage no hace nada
+export function avisarFallo(mensaje, etiquetas = {}) {
+  try {
+    Sentry.captureMessage(mensaje, { level: "warning", tags: etiquetas });
+  } catch (error) {
+    // Avisar es secundario: quien llama (p. ej. con una foto a medias) debe seguir
+    console.warn("No se pudo avisar a Sentry", error);
+  }
+}
+
 // Si Sentry no arranca (un DSN mal escrito, una opción que cambie con el SDK), la app sigue sin él
 export function iniciarSentry({ dsn, entorno = "production", version } = {}) {
   if (!dsn) return false;

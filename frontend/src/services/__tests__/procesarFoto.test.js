@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../utils/hash", () => ({ calculateSHA256: vi.fn().mockResolvedValue("h".repeat(64)) }));
 vi.mock("../../utils/miniatura", () => ({ crearMiniatura: vi.fn() }));
+// El hilo principal sortea los fallos del worker: sin este aviso no se verían en Sentry
+vi.mock("../../observabilidad", () => ({ avisarFallo: vi.fn() }));
 
 const { calculateSHA256 } = await import("../../utils/hash");
 const { crearMiniatura } = await import("../../utils/miniatura");
+const { avisarFallo } = await import("../../observabilidad");
 const { procesarFoto, _reiniciarParaTests, ESPERA_WORKER_MS } = await import("../procesarFoto");
 
 const MINI = new Blob(["mini"], { type: "image/jpeg" });
@@ -30,7 +33,7 @@ class WorkerFalso {
     this.mensajes.push(datos);
     queueMicrotask(() => {
       if (modo === "ok") this.onmessage?.({ data: { id: datos.id, hash: "w".repeat(64), miniatura: MINI } });
-      else if (modo === "error-tarea") this.onmessage?.({ data: { id: datos.id, error: "sin memoria" } });
+      else if (modo === "error-tarea") this.onmessage?.({ data: { id: datos.id, error: "sin memoria", tipo: "RangeError" } });
       else if (modo === "caido") this.onerror?.(new Event("error"));
       else if (modo === "ilegible") this.onmessageerror?.(new Event("messageerror"));
       else if (modo === "manual") pendientesManual.push(() => this.onmessage?.({ data: { id: datos.id, hash: "w".repeat(64), miniatura: MINI } }));
@@ -69,6 +72,7 @@ describe("con Web Worker y OffscreenCanvas", () => {
     expect(creados).toHaveLength(1);
     expect(creados[0].opciones).toEqual({ type: "module" });
     expect(calculateSHA256).not.toHaveBeenCalled();
+    expect(avisarFallo).not.toHaveBeenCalled();
   });
 
   it("reutiliza un solo worker para todas las fotos", async () => {
@@ -82,6 +86,9 @@ describe("con Web Worker y OffscreenCanvas", () => {
     modo = "error-tarea";
     const r = await procesarFoto(foto());
     expect(r).toEqual({ hash: "h".repeat(64), miniatura: MINI });
+    // Solo el tipo del error: su texto puede llevar cualquier cosa
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: no pudo con una foto", { tipo: "RangeError" });
+    expect(JSON.stringify(avisarFallo.mock.calls)).not.toContain("sin memoria");
   });
 
   it("si el worker se cae, lo descarta y sigue en el hilo principal", async () => {
@@ -92,6 +99,7 @@ describe("con Web Worker y OffscreenCanvas", () => {
     modo = "ok";
     await procesarFoto(foto());
     expect(creados).toHaveLength(1); // no se vuelve a crear
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: falló", {});
   });
 });
 
@@ -133,20 +141,66 @@ describe("ráfagas y workers que fallan", () => {
     await vi.advanceTimersByTimeAsync(ESPERA_WORKER_MS + 1);
     expect((await r).hash).toBe("h".repeat(64));
     expect(creados[0].terminado).toBe(true);
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: no contestó a tiempo", {});
+  });
+
+  it("en una ráfaga con el mismo fallo, avisa a Sentry una sola vez", async () => {
+    modo = "error-tarea";
+    await Promise.all([procesarFoto(foto()), procesarFoto(foto()), procesarFoto(foto())]);
+    expect(avisarFallo).toHaveBeenCalledOnce();
+  });
+
+  it("si el worker se cae con varias fotos esperando, avisa una sola vez", async () => {
+    modo = "caido";
+    const hashes = await Promise.all([procesarFoto(foto()), procesarFoto(foto()), procesarFoto(foto())]);
+    expect(hashes.map((r) => r.hash)).toEqual(["h".repeat(64), "h".repeat(64), "h".repeat(64)]);
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: falló", {});
+  });
+
+  it("si no se puede crear el worker, avisa y lo hace en el hilo principal", async () => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new DOMException("bloqueado por la CSP", "SecurityError");
+        }
+      },
+    );
+    expect((await procesarFoto(foto())).hash).toBe("h".repeat(64));
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: no se pudo crear", { tipo: "SecurityError" });
+  });
+
+  it("una etiqueta tipo rara no llega a Sentry", async () => {
+    modo = "error-tarea";
+    WorkerFalso.prototype._post = WorkerFalso.prototype.postMessage;
+    WorkerFalso.prototype.postMessage = function (datos) {
+      queueMicrotask(() => this.onmessage?.({ data: { id: datos.id, error: "x", tipo: "foto de la calle Mayor 3" } }));
+    };
+    try {
+      await procesarFoto(foto());
+      expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: no pudo con una foto", {});
+    } finally {
+      WorkerFalso.prototype.postMessage = WorkerFalso.prototype._post;
+    }
   });
 
   it("un mensaje ilegible del worker cae al hilo principal", async () => {
     modo = "ilegible";
     expect((await procesarFoto(foto())).hash).toBe("h".repeat(64));
+    expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: envió un mensaje ilegible", {});
   });
 
   it("si no se puede enviar la foto al worker, la hace en el hilo principal", async () => {
     WorkerFalso.prototype._post = WorkerFalso.prototype.postMessage;
     WorkerFalso.prototype.postMessage = () => {
-      throw new Error("DataCloneError");
+      throw new DOMException("no se pudo clonar f.jpg", "DataCloneError");
     };
     try {
       expect((await procesarFoto(foto())).hash).toBe("h".repeat(64));
+      expect(avisarFallo).toHaveBeenCalledExactlyOnceWith("Worker de fotos: no se pudo enviar la foto", {
+        tipo: "DataCloneError",
+      });
+      expect(JSON.stringify(avisarFallo.mock.calls)).not.toContain("f.jpg");
     } finally {
       WorkerFalso.prototype.postMessage = WorkerFalso.prototype._post;
     }

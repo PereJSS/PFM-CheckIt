@@ -1,6 +1,6 @@
 // Web Worker de las fotos: huella SHA-256 del original y miniatura para la interfaz,
 // fuera del hilo principal para que una ráfaga no congele la app.
-// Mensaje: { id, foto: File } → { id, hash, miniatura: Blob | null } o { id, error }
+// Mensaje: { id, foto: File } → { id, hash, miniatura: Blob | null } o { id, error, tipo }
 import { calculateSHA256 } from "../utils/hash";
 import { crearMiniatura } from "../utils/miniatura";
 
@@ -15,6 +15,7 @@ self.onmessage = async ({ data }) => {
     });
     self.postMessage({ id, hash, miniatura });
   } catch (e) {
-    self.postMessage({ id, error: String(e?.message || e) });
+    // tipo (p. ej. RangeError) es lo único que va a Sentry: el texto puede llevar cualquier cosa
+    self.postMessage({ id, error: String(e?.message || e), tipo: e?.name });
   }
 };
