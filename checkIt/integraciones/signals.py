@@ -9,9 +9,12 @@ post_save congela el manifiesto antes de que aquí se emita inspeccion.completad
 """
 import logging
 
-from django.db import transaction
+from decouple import config
+from django.db import OperationalError, connections, transaction
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
+from rest_framework import status
+from rest_framework.exceptions import APIException
 
 from inspecciones.models import Inspeccion
 from inspecciones.signals import manifiesto_reabierto, manifiesto_sellado, pdf_listo
@@ -90,6 +93,74 @@ def _emitir(tipo, inspeccion, extra=None):
         logger.exception("No se pudo emitir el webhook %s de la inspección %s (extra=%s)", tipo, inspeccion.pk, extra)
 
 
+# Tope de espera de un borrado a un despacho que tiene bloqueado lo que se borra. Un despacho
+# no hace red dentro de la transacción (milisegundos): solo se alcanza si uno se cuelga, y
+# así el DELETE responde 503 en vez de ocupar un worker de gunicorn hasta su timeout (30 s)
+# Entre 0,1 y 20 s: 0 sería esperar sin límite en Postgres y un negativo rompería cada borrado.
+# En una cascada (usuario, propiedad con varias inspecciones) el tope es por consulta; con
+# Celery en un solo proceso no hay más de un despacho del barrido a la vez.
+ESPERA_BORRADO_MIN_SEG, ESPERA_BORRADO_MAX_SEG = 0.1, 20.0
+
+
+def _espera_borrado(valor):
+    try:
+        segundos = float(valor)
+    except (TypeError, ValueError):
+        segundos = float('nan')
+    if not ESPERA_BORRADO_MIN_SEG <= segundos <= ESPERA_BORRADO_MAX_SEG:  # también NaN
+        limitado = 5.0 if segundos != segundos else min(max(segundos, ESPERA_BORRADO_MIN_SEG), ESPERA_BORRADO_MAX_SEG)
+        logger.warning('WEBHOOK_BORRADO_ESPERA_SEG=%r fuera de %s–%s s: se usa %s',
+                       valor, ESPERA_BORRADO_MIN_SEG, ESPERA_BORRADO_MAX_SEG, limitado)
+        return limitado
+    return segundos
+
+
+ESPERA_BORRADO_SEG = _espera_borrado(config('WEBHOOK_BORRADO_ESPERA_SEG', default='5'))
+_LOCK_NOT_AVAILABLE = '55P03'
+
+
+class BorradoOcupado(APIException):
+    """Lanzada desde una señal: la API responde 503 con Retry-After (DRF lo pone con `wait`),
+    también en las cascadas desde otras vistas. El admin la muestra como un 500 y el shell
+    como excepción; en todos los casos no se borra nada. Solo pasa si un despacho se cuelga."""
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = 'Se están enviando webhooks de este elemento. Vuelve a intentarlo en unos segundos.'
+    default_code = 'borrado_ocupado'
+
+    def __init__(self, espera):
+        super().__init__()
+        self.wait = max(int(espera), 1)
+
+
+def _bloquear_con_tope(using, consulta, que):
+    """SELECT … FOR UPDATE de `consulta` esperando como mucho ESPERA_BORRADO_SEG.
+
+    El tope (SET LOCAL) solo dura esta consulta: después se vuelve al lock_timeout que
+    hubiera, para no cambiar el resto del borrado ni de la transacción que lo envuelve.
+    """
+    conexion = connections[using]
+    if conexion.vendor != 'postgresql':
+        # SQLite no bloquea filas: no hay nada que esperar
+        list(consulta.select_for_update().values_list('pk'))
+        return
+    with conexion.cursor() as cursor:
+        cursor.execute('SHOW lock_timeout')
+        anterior = cursor.fetchone()[0]
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [f'{int(ESPERA_BORRADO_SEG * 1000)}ms'])
+    try:
+        list(consulta.select_for_update().values_list('pk'))
+    except OperationalError as exc:
+        causa = exc.__cause__
+        # sqlstate en psycopg 3; pgcode en psycopg 2
+        if (getattr(causa, 'sqlstate', None) or getattr(causa, 'pgcode', None)) != _LOCK_NOT_AVAILABLE:
+            raise
+        logger.warning('Borrado de %s rechazado: un despacho de webhooks lo tiene bloqueado más de %s s',
+                       que, ESPERA_BORRADO_SEG)
+        raise BorradoOcupado(ESPERA_BORRADO_SEG) from exc
+    with conexion.cursor() as cursor:
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [anterior])
+
+
 @receiver(pre_delete, sender=WebhookDestino, dispatch_uid='integraciones_destino_pre_delete')
 def esperar_despacho_antes_de_borrar(sender, instance, using, **kwargs):
     """
@@ -98,7 +169,8 @@ def esperar_despacho_antes_de_borrar(sender, instance, using, **kwargs):
     señales: bloqueando aquí, el borrado espera al despacho y se lleva también su entrega
     (si no, falla por la clave ajena). Cubre la API, el admin y la cascada de un usuario.
     """
-    list(WebhookDestino._base_manager.using(using).select_for_update().filter(pk=instance.pk).values_list('pk'))
+    _bloquear_con_tope(using, WebhookDestino._base_manager.using(using).filter(pk=instance.pk),
+                       f'destino {instance.pk}')
 
 
 @receiver(pre_delete, sender=Inspeccion, dispatch_uid='integraciones_inspeccion_pre_delete')
@@ -111,8 +183,6 @@ def esperar_despacho_antes_de_borrar_inspeccion(sender, instance, using, **kwarg
     a NULL las entregas (se ejecuta después de las señales) ya ve la nueva. Si el despacho
     llega después, encuentra el evento sin inspección y lo descarta.
     """
-    list(
-        EventoSaliente._base_manager.using(using).select_for_update()
-        .filter(inspeccion_id=instance.pk, estado=EventoSaliente.Estado.PENDIENTE)
-        .order_by('pk').values_list('pk')
-    )
+    _bloquear_con_tope(using, EventoSaliente._base_manager.using(using).filter(
+        inspeccion_id=instance.pk, estado=EventoSaliente.Estado.PENDIENTE,
+    ).order_by('pk'), f'inspección {instance.pk}')

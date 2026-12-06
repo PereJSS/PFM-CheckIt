@@ -452,6 +452,12 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         kwargs['partial'] = True
         return self.partial_update(request, *args, **kwargs)
 
+    @extend_schema(responses={
+        204: None,
+        503: OpenApiResponse(
+            description='Un envío de webhooks en curso la tiene bloqueada: no se borra nada; reintentar tras Retry-After.',
+        ),
+    })
     def destroy(self, request, *args, **kwargs):
         inspeccion = self.get_object()
         usuario = request.user

@@ -448,6 +448,7 @@ from django.utils import timezone  # noqa: E402
 from urllib3.response import HTTPResponse  # noqa: E402
 
 from .models import EntregaWebhook, EventoSaliente, WebhookDestino  # noqa: E402
+from .signals import BorradoOcupado, _espera_borrado  # noqa: E402
 from .salientes import (  # noqa: E402
     MAX_INTENTOS_DESPACHO,
     UrlNoPermitida,
@@ -1879,3 +1880,43 @@ class RaizAnteriorTest(BaseSalientesTest):
         self.inspeccion.refresh_from_db()
         self._completar()
         self.assertEqual(self._manifiesto()['raiz_anterior'], 'bb' * 32)
+
+
+class BorradoOcupadoApiTest(APITransactionTestCase):
+    """Si un despacho tiene bloqueado lo que se borra más allá del tope, 503 con Retry-After
+    y no se borra nada: el cliente reintenta (la espera real se prueba en tests_concurrencia).
+    Transaccional: DRF marca la transacción para deshacerla y aquí se comprueba que se deshizo."""
+
+    def setUp(self):
+        cache.clear()  # el throttle guarda contadores en caché
+        self.admin = User.objects.create_user(username='admin1', password='Pass1234!', role=User.Role.ADMIN)
+        self.prop = Propiedad.objects.create(owner=self.admin, nombre='Piso Centro', direccion='Calle 1')
+        self.client.force_authenticate(user=self.admin)
+        parche = patch('integraciones.signals._bloquear_con_tope', side_effect=BorradoOcupado(5))
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def _assert_ocupado(self, resp):
+        self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(resp['Retry-After'], '5')
+        self.assertEqual(resp.data['detail'].code, 'borrado_ocupado')
+
+    def test_borrar_un_destino(self):
+        destino = WebhookDestino.objects.create(owner=self.admin, url='https://a.example.com/hook')
+        self._assert_ocupado(self.client.delete(f'{DESTINOS_URL}{destino.pk}/'))
+        self.assertTrue(WebhookDestino.objects.filter(pk=destino.pk).exists())
+
+    def test_borrar_una_inspeccion(self):
+        inspeccion = Inspeccion.objects.create(propiedad=self.prop)
+        self._assert_ocupado(self.client.delete(f'/api/v1/inspecciones/{inspeccion.pk}/'))
+        self.assertTrue(Inspeccion.objects.filter(pk=inspeccion.pk).exists())
+
+
+class EsperaBorradoTest(TestCase):
+    def test_valores_raros_se_limitan_con_aviso(self):
+        self.assertEqual(_espera_borrado('5'), 5.0)
+        self.assertEqual(_espera_borrado('0.5'), 0.5)
+        for valor, esperado in (('0', 0.1), ('-3', 0.1), ('600', 20.0), ('nan', 5.0), ('inf', 20.0), ('cinco', 5.0)):
+            with self.subTest(valor=valor), self.assertLogs('integraciones.signals', level='WARNING'):
+                self.assertEqual(_espera_borrado(valor), esperado)
+
