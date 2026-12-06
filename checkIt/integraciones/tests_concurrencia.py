@@ -12,7 +12,7 @@ import time
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.db import connection
+from django.db import DEFAULT_DB_ALIAS, connection, transaction
 from django.test import TransactionTestCase
 
 from inspecciones.models import Inspeccion
@@ -21,6 +21,7 @@ from users.models import User
 
 from . import salientes
 from .models import EntregaWebhook, EventoSaliente, WebhookDestino
+from .signals import BorradoOcupado, _bloquear_con_tope
 
 PLAZO = 15  # segundos; solo se agota si algo va mal
 
@@ -461,3 +462,43 @@ class DespachoConcurrenteTest(TransactionTestCase):
         self.assertFalse(User.objects.filter(pk=self.admin.pk).exists())
         self.assertFalse(EntregaWebhook.objects.exists())
         self.assertFalse(EventoSaliente.objects.exists())
+
+    def test_si_el_despacho_tarda_demasiado_el_borrado_del_destino_se_rinde(self):
+        self._borrado_que_se_rinde(Borrado(self.destino), WebhookDestino.objects.filter(pk=self.destino.pk))
+
+    def test_si_el_despacho_tarda_demasiado_el_borrado_de_la_inspeccion_se_rinde(self):
+        self._borrado_que_se_rinde(
+            BorradoInspeccion(self.inspeccion), Inspeccion.objects.filter(pk=self.inspeccion.pk),
+        )
+
+    def _borrado_que_se_rinde(self, borrado, lo_borrado):
+        # Un despacho colgado (aquí, parado con el evento y el destino bloqueados) no deja
+        # esperando al borrado sin límite: pasado el tope se rinde sin borrar nada y la API
+        # responde 503 con Retry-After. El despacho termina después sin problemas
+        espera = patch('integraciones.signals.ESPERA_BORRADO_SEG', 0.3)
+        espera.start()
+        self.addCleanup(espera.stop)
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(despues=pausa.parar)
+        self._lanzar(despacho)
+        self._esperar_pausa(pausa)
+        self._lanzar(borrado)
+        borrado.salida.set()
+        borrado.join(PLAZO)
+        self.assertFalse(borrado.is_alive(), 'El borrado siguió esperando pasado el tope')
+        self.assertIsInstance(borrado.error, BorradoOcupado)
+        pausa.seguir.set()
+        self._terminar(despacho)
+
+        self.assertTrue(lo_borrado.exists())
+        self.assertEqual(len(despacho.entregas), 1)
+        self._assert_despachados(despacho.evento)
+
+    def test_el_tope_no_cambia_el_lock_timeout_del_resto_de_la_transaccion(self):
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '7s'")
+            _bloquear_con_tope(DEFAULT_DB_ALIAS, WebhookDestino.objects.filter(pk=self.destino.pk), 'destino')
+            cursor.execute('SHOW lock_timeout')
+            self.assertEqual(cursor.fetchone()[0], '7s')
+

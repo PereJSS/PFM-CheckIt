@@ -135,7 +135,13 @@ extend_schema_view(
                       request=WebhookDestinoSerializer,
                       responses={200: WebhookDestinoSerializer, 400: _ErrorDetalle}),
     delete=extend_schema(summary='Eliminar destino', request=None,
-                         responses={204: OpenApiResponse(description='Eliminado')}),
+                         responses={
+                             204: OpenApiResponse(description='Eliminado'),
+                             503: OpenApiResponse(description=(
+                                 'Un envío de webhooks en curso lo tiene bloqueado: no se borra nada; '
+                                 'reintentar tras Retry-After.'
+                             )),
+                         }),
 )(WebhookDestinoDetailView)
 
 extend_schema_view(post=extend_schema(
