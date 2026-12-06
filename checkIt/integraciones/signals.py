@@ -18,7 +18,7 @@ from inspecciones.signals import manifiesto_reabierto, manifiesto_sellado, pdf_l
 
 from .models import (
     EVENTO_INSPECCION_COMPLETADA, EVENTO_INSPECCION_REABIERTA, EVENTO_MANIFIESTO_SELLADO, EVENTO_PDF_LISTO,
-    WebhookDestino,
+    EventoSaliente, WebhookDestino,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,3 +99,20 @@ def esperar_despacho_antes_de_borrar(sender, instance, using, **kwargs):
     (si no, falla por la clave ajena). Cubre la API, el admin y la cascada de un usuario.
     """
     list(WebhookDestino._base_manager.using(using).select_for_update().filter(pk=instance.pk).values_list('pk'))
+
+
+@receiver(pre_delete, sender=Inspeccion, dispatch_uid='integraciones_inspeccion_pre_delete')
+def esperar_despacho_antes_de_borrar_inspeccion(sender, instance, using, **kwargs):
+    """
+    Un despacho tiene bloqueado su evento hasta confirmar las entregas, que apuntan a la
+    inspección. Django pone a NULL la inspección de las entregas antes que la de los eventos:
+    sin esperar aquí, la entrega que el despacho confirma después rompería la clave ajena.
+    Bloqueando sus eventos pendientes, el borrado espera al despacho y la consulta que pone
+    a NULL las entregas (se ejecuta después de las señales) ya ve la nueva. Si el despacho
+    llega después, encuentra el evento sin inspección y lo descarta.
+    """
+    list(
+        EventoSaliente._base_manager.using(using).select_for_update()
+        .filter(inspeccion_id=instance.pk, estado=EventoSaliente.Estado.PENDIENTE)
+        .order_by('pk').values_list('pk')
+    )

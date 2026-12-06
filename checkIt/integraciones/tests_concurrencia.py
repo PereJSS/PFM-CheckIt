@@ -93,6 +93,39 @@ class Borrado(threading.Thread):
             self.conectado.set()
 
 
+class BorradoInspeccion(threading.Thread):
+    """Borra una inspección en un hilo, con su propia conexión: como la API y el admin, o en
+    cascada al borrar su propiedad."""
+
+    def __init__(self, inspeccion, modo='instancia'):
+        super().__init__(daemon=True)
+        self.inspeccion = inspeccion
+        self.modo = modo
+        self.salida = threading.Event()
+        self.pid = None
+        self.conectado = threading.Event()
+        self.error = None
+
+    def run(self):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET lock_timeout = '{PLAZO}s'")
+                cursor.execute('SELECT pg_backend_pid()')
+                self.pid = cursor.fetchone()[0]
+            self.conectado.set()
+            if not self.salida.wait(PLAZO):
+                raise TimeoutError('Nadie dio la salida')
+            if self.modo == 'propiedad':
+                Propiedad.objects.get(pk=self.inspeccion.propiedad_id).delete()
+            else:
+                Inspeccion.objects.get(pk=self.inspeccion.pk).delete()
+        except BaseException as exc:
+            self.error = exc
+        finally:
+            connection.close()
+            self.conectado.set()
+
+
 class Pausa:
     """Punto de parada: el hilo avisa de que ha llegado y espera a que le dejen seguir."""
 
@@ -376,3 +409,55 @@ class DespachoConcurrenteTest(TransactionTestCase):
             self.assertFalse(EventoSaliente.objects.exists())
         else:
             self._assert_despachados(despacho.evento)
+
+    def test_borrar_la_inspeccion_durante_el_despacho_no_falla(self):
+        self._borrar_inspeccion_en_despacho('instancia')
+
+    def test_borrar_la_propiedad_durante_el_despacho_no_falla(self):
+        self._borrar_inspeccion_en_despacho('propiedad')
+
+    def _borrar_inspeccion_en_despacho(self, modo):
+        # El despacho tiene bloqueado su evento y ya tomó el número del destino, pero aún no
+        # creó la entrega (que apunta a la inspección). Django pone a NULL la inspección de
+        # entregas y eventos antes de borrarla: si mira las entregas antes de esperar al
+        # evento, la entrega recién confirmada rompería la clave ajena al borrar
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(despues=pausa.parar)
+        borrado = BorradoInspeccion(self.inspeccion, modo=modo)
+        self._lanzar(despacho)
+        self._esperar_pausa(pausa)
+        self._lanzar(borrado)
+        borrado.salida.set()
+        self._esperar_bloqueado(borrado, por=despacho)
+        pausa.seguir.set()
+        self._terminar(despacho, borrado)
+
+        self.assertEqual(len(despacho.entregas), 1)
+        self.assertFalse(Inspeccion.objects.filter(pk=self.inspeccion.pk).exists())
+        # La entrega y el evento se quedan, sin inspección: el cliente ya tiene su copia
+        entrega = EntregaWebhook.objects.get()
+        self.assertIsNone(entrega.inspeccion_id)
+        self._assert_despachados(despacho.evento)
+        despacho.evento.refresh_from_db()
+        self.assertIsNone(despacho.evento.inspeccion_id)
+
+    def test_borrar_el_usuario_antes_de_que_el_despacho_tome_el_destino_no_interbloquea(self):
+        # El despacho bloquea evento → destino. Si el borrado del usuario bloqueara el destino
+        # y luego esperara al evento, se cruzarían y Postgres abortaría a uno de los dos
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(antes=pausa.parar)
+        borrado = Borrado(self.destino, modo='usuario')
+        self._lanzar(despacho)
+        self._esperar_pausa(pausa)
+        self._lanzar(borrado)
+        borrado.salida.set()
+        self._esperar_bloqueado(borrado, por=despacho)
+        pausa.seguir.set()
+        self._terminar(despacho, borrado)
+
+        self.assertEqual(len(despacho.entregas), 1)
+        self.assertFalse(User.objects.filter(pk=self.admin.pk).exists())
+        self.assertFalse(EntregaWebhook.objects.exists())
+        self.assertFalse(EventoSaliente.objects.exists())
