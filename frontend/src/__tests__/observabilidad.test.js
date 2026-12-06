@@ -4,10 +4,11 @@ const sentry = vi.hoisted(() => ({
   init: vi.fn(),
   browserTracingIntegration: vi.fn(() => ({ name: "BrowserTracing" })),
   reactErrorHandler: vi.fn((alAtrapar) => (error, info) => alAtrapar?.(error, info)),
+  captureMessage: vi.fn(),
 }));
 vi.mock("@sentry/react", () => sentry);
 
-import { iniciarSentry, manejadoresDeErrores, sinDatosPrivados, spanSinDatos } from "../observabilidad.js";
+import { avisarFallo, iniciarSentry, manejadoresDeErrores, sinDatosPrivados, spanSinDatos } from "../observabilidad.js";
 
 const DSN = "https://clave@o1.ingest.de.sentry.io/1";
 
@@ -158,5 +159,24 @@ describe("spanSinDatos", () => {
       attributes: { "url.full": { value: "https://api.example/x?clave=secreta" }, "url.query": { value: "?a" } },
     });
     expect(span.attributes).toEqual({ "url.full": { value: "https://api.example/x" } });
+  });
+});
+
+describe("avisarFallo", () => {
+  it("envía un aviso con el mensaje fijo y las etiquetas", () => {
+    avisarFallo("Worker de fotos: falló", { tipo: "RangeError" });
+    expect(sentry.captureMessage).toHaveBeenCalledWith("Worker de fotos: falló", {
+      level: "warning",
+      tags: { tipo: "RangeError" },
+    });
+  });
+
+  it("si Sentry falla al avisar, quien llama sigue", () => {
+    sentry.captureMessage.mockImplementationOnce(() => {
+      throw new Error("sdk roto");
+    });
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(() => avisarFallo("Worker de fotos: falló")).not.toThrow();
+    aviso.mockRestore();
   });
 });

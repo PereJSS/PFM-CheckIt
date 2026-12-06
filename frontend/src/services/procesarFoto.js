@@ -4,6 +4,7 @@
 // archivo original: es lo que se sube y lo que sella el servidor.
 import { calculateSHA256 } from "../utils/hash";
 import { crearMiniatura } from "../utils/miniatura";
+import { avisarFallo } from "../observabilidad";
 
 // Plazo para que el worker conteste una foto. Si no, se descarta (puede haberse quedado
 // atascado decodificando una imagen enorme) y la foto se hace en el hilo principal.
@@ -19,8 +20,22 @@ const fallarTodas = (error) => {
   enCurso.clear();
 };
 
+// La foto sigue adelante en el hilo principal: sin esto, Sentry no vería que el worker falla
+// (los console.* no se envían). Mensajes fijos y solo el tipo del error, nunca su texto
+// Una vez por motivo y tipo en cada sesión: una ráfaga con el mismo fallo no gasta la cuota.
+// El tipo solo si parece un nombre de error (RangeError…): lo pone quien lanza
+const avisados = new Set();
+function avisar(motivo, error) {
+  const tipo = /^[A-Za-z]{1,40}$/.test(error?.name ?? "") ? error.name : undefined;
+  const clave = `${motivo}|${tipo ?? ""}`;
+  if (avisados.has(clave)) return;
+  avisados.add(clave);
+  avisarFallo(`Worker de fotos: ${motivo}`, tipo ? { tipo } : {});
+}
+
 function descartarWorker(w, motivo, detalle) {
   console.warn(`El worker de las fotos ${motivo}; se sigue en el hilo principal`, detalle);
+  avisar(motivo);
   w.onmessage = null;
   w.onerror = null;
   w.onmessageerror = null;
@@ -39,7 +54,10 @@ function obtenerWorker() {
       const tarea = enCurso.get(data.id);
       if (!tarea) return;
       enCurso.delete(data.id);
-      if (data.error) tarea.reject(new Error(data.error));
+      if (data.error) {
+        avisar("no pudo con una foto", { name: data.tipo });
+        tarea.reject(new Error(data.error));
+      }
       else tarea.resolve({ hash: data.hash, miniatura: data.miniatura ?? null });
     };
     // Un worker caído no se recupera: lo pendiente pasa al hilo principal
@@ -48,6 +66,7 @@ function obtenerWorker() {
     worker = w;
   } catch (e) {
     console.warn("No se pudo crear el worker de las fotos", e);
+    avisar("no se pudo crear", e);
   }
   return worker;
 }
@@ -65,6 +84,7 @@ const enWorker = (w, foto) =>
       w.postMessage({ id, foto });
     } catch (e) {
       // p. ej. DataCloneError: no se pudo pasar el archivo al worker
+      avisar("no se pudo enviar la foto", e);
       enCurso.delete(id);
       clearTimeout(plazo);
       reject(e);
@@ -108,5 +128,6 @@ export function _reiniciarParaTests() {
   worker?.terminate?.();
   worker = undefined;
   enCurso.clear();
+  avisados.clear();
   cola = Promise.resolve();
 }
