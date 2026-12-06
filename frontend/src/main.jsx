@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App.jsx";
+import LimiteDeErrores from "./components/LimiteDeErrores.jsx";
 import { iniciarSentry, manejadoresDeErrores } from "./observabilidad.js";
 
 // Antes de montar la app, para ver también los errores del arranque. Sin DSN no hace nada
@@ -16,6 +17,9 @@ const conSentry = iniciarSentry({
 createRoot(document.getElementById("root"), manejadoresDeErrores(conSentry)).render(
   // StrictMode ayuda a detectar efectos secundarios y patrones inseguros en desarrollo.
   <StrictMode>
-    <App />
+    {/* Si una pantalla falla al pintarse: aviso con Reintentar en vez de pantalla en blanco */}
+    <LimiteDeErrores>
+      <App />
+    </LimiteDeErrores>
   </StrictMode>,
 );
