@@ -30,7 +30,8 @@ from sentry_sdk.transport import Transport
 from users.models import User
 
 from .observabilidad import (
-    RUTAS_SIN_TRAZAS, _muestreador, _sin_valores_sql, _span_sin_rutas_salientes, configurar_sentry, opciones_sentry,
+    INTERVALO_AVISOS_SEG, RUTAS_SIN_TRAZAS, _muestreador, _sin_valores_sql, _span_sin_rutas_salientes, avisar,
+    configurar_sentry, opciones_sentry,
 )
 from .salud import RUTA_CELERY, RUTA_WEB
 
@@ -183,7 +184,10 @@ class SentrySinDatosPersonalesTest(TestCase):
 
 
 def _sin_sentry():
-    """Cierra el cliente del test y deja uno vacío: el resto de la suite no envía nada."""
+    """Cierra el cliente del test y deja uno sin DSN: el resto de la suite no envía nada.
+    No set_client(None): la caché de Django sigue parcheada por la integración, y con un
+    cliente sin ella el parche del SDK 3.0.2 llama a cache.get() con sus propios argumentos
+    (TypeError en cada throttle de los tests siguientes)."""
     sentry_sdk.get_client().close()
     sentry_sdk.init()
 
@@ -221,7 +225,8 @@ class ConfiguracionTest(TestCase):
         for fuera_de_rango in ('5', '-0.1', 'nan'):
             with self.subTest(muestreo=fuera_de_rango), self.assertLogs('core.observabilidad', level='ERROR'):
                 self.assertFalse(configurar_sentry(DSN_FALSO, muestreo_trazas=fuera_de_rango))
-        self.assertFalse(sentry_sdk.get_client().is_active())
+        # El DSN y no is_active(): el cliente sin DSN que deja _sin_sentry cuenta como activo
+        self.assertIsNone(sentry_sdk.get_client().dsn)
 
     def test_el_muestreo_descarta_las_rutas_de_salud_y_respeta_al_padre(self):
         # Las rutas son las del middleware de salud (no se importa: settings carga este módulo)
@@ -255,6 +260,83 @@ class ConfiguracionTest(TestCase):
         # Los de las peticiones entrantes no se tocan (la ruta es una plantilla de Django)
         entrante = {'name': '/api/v1/inspecciones/<int:pk>/', 'attributes': {'sentry.op': 'http.server'}}
         self.assertEqual(_span_sin_rutas_salientes(dict(entrante)), entrante)
+
+
+class AvisoTest(TestCase):
+    """avisar(): un fallo que solo dejaba un log llega a Sentry con un mensaje fijo y solo
+    los datos permitidos (recuentos, ids internos y tipos de evento)."""
+
+    def setUp(self):
+        self.transporte = TransporteEnMemoria()
+        self.assertTrue(configurar_sentry(DSN_FALSO, transport=self.transporte))
+        self.addCleanup(_sin_sentry)
+        # Cada test empieza sin avisos enviados (el limitador es del proceso)
+        limitador = patch.dict('core.observabilidad._avisos_enviados', clear=True)
+        limitador.start()
+        self.addCleanup(limitador.stop)
+
+    def _enviar(self, *args, **kwargs):
+        avisar(*args, **kwargs)
+        sentry_sdk.flush()
+        return self.transporte.eventos()
+
+    def test_llega_con_mensaje_fijo_nivel_error_y_agrupado_por_mensaje(self):
+        [evento] = self._enviar('Webhooks descartados', eventos=3,
+                                por_tipo={'inspeccion.completada': 2, 'manifiesto.sellado_v2': 1})
+        self.assertEqual(evento['level'], 'error')
+        self.assertEqual(evento['message'] if 'message' in evento else evento['logentry']['message'],
+                         'Webhooks descartados')
+        self.assertEqual(evento['fingerprint'], ['checkit-aviso', 'Webhooks descartados'])
+        self.assertEqual(evento['contexts']['aviso'], {
+            'eventos': 3, 'por_tipo': {'inspeccion.completada': 2, 'manifiesto.sellado_v2': 1}})
+
+    def test_solo_salen_los_datos_permitidos(self):
+        # Desde SECRETOS: el aviso lleva la traza con unas líneas de código alrededor de cada
+        # llamada, y un literal aquí saldría como código fuente, no como dato
+        token, _, texto_log, mensaje_error = SECRETOS[-4:]
+        [evento] = self._enviar(
+            'Aviso', evento_id=7, url=f'https://hooks.example/{token}', eventos=texto_log,
+            por_tipo={'inspeccion.completada': 1, 'x': mensaje_error, mensaje_error: 2}, inspeccion_id=None,
+        )
+        self.assertEqual(evento['contexts']['aviso'], {'evento_id': 7, 'por_tipo': {'inspeccion.completada': 1}})
+        texto = self.transporte.texto()
+        for secreto in (token, texto_log, mensaje_error):
+            self.assertNotIn(secreto, texto)
+
+    def test_cada_aviso_va_en_su_propio_ambito(self):
+        self._enviar('Primero', eventos=1)
+        [_, segundo] = self._enviar('Segundo')
+        self.assertNotIn('aviso', segundo.get('contexts', {}))
+        self.assertEqual(segundo['fingerprint'], ['checkit-aviso', 'Segundo'])
+
+    def test_un_aviso_repetido_se_envia_una_vez_por_intervalo_y_cuenta_los_callados(self):
+        with patch('core.observabilidad.time.monotonic', return_value=1000.0):
+            for _ in range(5):
+                avisar('Repetido', evento_id=1)
+            avisar('Otro')
+        with patch('core.observabilidad.time.monotonic', return_value=1000.0 + INTERVALO_AVISOS_SEG):
+            avisar('Repetido', evento_id=2)
+        sentry_sdk.flush()
+        repetidos = [e for e in self.transporte.eventos() if e['fingerprint'][1] == 'Repetido']
+        self.assertEqual([e['contexts']['aviso'] for e in repetidos],
+                         [{'evento_id': 1}, {'evento_id': 2, 'suprimidos': 4}])
+        self.assertEqual(len(self.transporte.eventos()), 3)
+
+    def test_si_sentry_falla_no_rompe_a_quien_avisa(self):
+        with patch('core.observabilidad.sentry_sdk.capture_message', side_effect=RuntimeError('caido')), \
+                self.assertLogs('core.observabilidad', level='ERROR'):
+            avisar('Aviso', eventos=1)
+
+    def test_sin_sentry_no_hace_nada_ni_gasta_el_turno(self):
+        # Como en producción sin SENTRY_DSN: nunca se llama a init(). Solo dentro de este test
+        # (ver _sin_sentry); la limpieza deja otra vez un cliente sin DSN
+        sentry_sdk.get_client().close()
+        sentry_sdk.get_global_scope().set_client(None)
+        with patch('core.observabilidad.sentry_sdk.capture_message') as captura:
+            avisar('Aviso', eventos=1)
+        captura.assert_not_called()
+        from core.observabilidad import _avisos_enviados
+        self.assertEqual(_avisos_enviados, {})
 
 
 class SettingsTest(TestCase):

@@ -1238,8 +1238,21 @@ class TestigoRaizTest(BaseSalientesTest):
     def test_manifiesto_corrupto_no_tumba_el_webhook(self, mock_encolar):
         self._completar()
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(manifiesto=['no', 'dict'])
+        from django.db import transaction
         from .salientes import construir_payload
-        manifiesto = construir_payload('pdf.listo', self.inspeccion, uuid4())['data']['manifiesto']
+        with patch('integraciones.salientes.avisar') as aviso, \
+                self.assertLogs('integraciones.salientes', level='ERROR'):
+            # Si la transacción se deshace, no hay aviso
+            with self.captureOnCommitCallbacks(execute=True), self.assertRaises(RuntimeError), \
+                    transaction.atomic():
+                construir_payload('pdf.listo', self.inspeccion, uuid4())
+                raise RuntimeError('rollback')
+            aviso.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                manifiesto = construir_payload('pdf.listo', self.inspeccion, uuid4())['data']['manifiesto']
+        aviso.assert_called_once_with(
+            'Webhook con un manifiesto guardado que no se puede interpretar', inspeccion_id=self.inspeccion.pk,
+        )
         self.assertIsNone(manifiesto['hojas'])
         self.assertIsNone(manifiesto['version'])
         self.assertIsNone(manifiesto['evidencias'])
@@ -1350,8 +1363,11 @@ class OutboxTest(BaseSalientesTest):
 
     def test_fallo_al_despachar_deja_el_evento_pendiente_con_el_error(self, mock_encolar):
         with patch('integraciones.salientes.construir_datos', side_effect=RuntimeError('boom')), \
+                patch('integraciones.salientes.avisar') as aviso, \
                 self.assertLogs('integraciones.salientes', level='ERROR'):
             self._completar()
+        # Un fallo suelto lo reintenta el barrido: no es una alerta
+        aviso.assert_not_called()
         self.inspeccion.refresh_from_db()
         self.assertEqual(self.inspeccion.estado, Inspeccion.Estado.COMPLETADA)
         evento = EventoSaliente.objects.get()
@@ -1369,10 +1385,16 @@ class OutboxTest(BaseSalientesTest):
         evento = self._registrar_sin_despachar()
         EventoSaliente.objects.filter(pk=evento.pk).update(intentos=MAX_INTENTOS_DESPACHO - 1)
         with patch('integraciones.salientes._destinos_suscritos', side_effect=RuntimeError('boom')), \
+                patch('integraciones.salientes.avisar') as aviso, \
                 self.assertLogs('integraciones.salientes', level='ERROR'):
             despachar_evento(evento.pk)
         evento.refresh_from_db()
         self.assertEqual(evento.estado, EventoSaliente.Estado.DESCARTADO)
+        # Llega a Sentry (el log no se envía): mensaje fijo, solo el id y los intentos
+        aviso.assert_called_once_with(
+            'Webhook saliente descartado tras agotar los intentos de despacho',
+            evento_id=evento.pk, intentos=MAX_INTENTOS_DESPACHO,
+        )
 
     def test_sin_destinos_suscritos_no_se_escribe_en_el_outbox(self, mock_encolar):
         self.destino.eventos = ['pdf.listo']
@@ -1531,18 +1553,27 @@ class BarridoOutboxTest(BaseSalientesTest):
         # El despacho en línea aún puede estar en curso
         from .salientes import despachar_pendientes
         evento = self._pendiente(timedelta(seconds=5))
-        despachar_pendientes()
+        with patch('integraciones.salientes.avisar') as aviso:
+            despachar_pendientes()
         evento.refresh_from_db()
         self.assertEqual(evento.estado, EventoSaliente.Estado.PENDIENTE)
+        aviso.assert_not_called()
 
     def test_descarta_los_que_pasan_de_la_ventana_sin_entregarlos(self, mock_encolar):
         from .salientes import despachar_pendientes
         evento = self._pendiente(timedelta(days=3))
-        with self.assertLogs('integraciones.salientes', level='ERROR'):
+        self._pendiente(timedelta(days=4))
+        with patch('integraciones.salientes.avisar') as aviso, \
+                self.assertLogs('integraciones.salientes', level='ERROR'):
             despachar_pendientes()
         evento.refresh_from_db()
         self.assertEqual(evento.estado, EventoSaliente.Estado.DESCARTADO)
         self.assertIn('ventana', evento.error)
+        # Un solo aviso por barrido, con el recuento por tipo
+        aviso.assert_called_once_with(
+            'Webhooks salientes descartados sin entregar: fuera de la ventana de despacho',
+            eventos=2, por_tipo={'inspeccion.completada': 2},
+        )
         self.assertEqual(EntregaWebhook.objects.count(), 0)
 
     def test_tarea_periodica_registrada(self, mock_encolar):
