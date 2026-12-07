@@ -12,12 +12,17 @@ Sentry deduce la ciudad de la IP que envía el evento aunque no la guarde: la qu
 de limpieza avanzada de cada proyecto ([Remove] [Anything] from [$user.geo.**]), no el SDK.
 """
 import logging
+import re
+import threading
+import time
 from urllib.parse import urlsplit
 
 import sentry_sdk
 from sentry_sdk.integrations.celery import CeleryIntegration
 from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
+
+logger = logging.getLogger(__name__)
 
 SIN_DATOS_PERSONALES = {
     'user_info': False,
@@ -113,6 +118,75 @@ def _muestreador(muestreo):
     return muestrear
 
 
+# Lo único que puede llevar un aviso: recuentos, ids internos y tipos de evento. Lo demás
+# (la URL de un webhook, el texto de un error) se descarta aunque quien avisa lo pase
+DATOS_DE_AVISO = frozenset({'eventos', 'por_tipo', 'evento_id', 'inspeccion_id', 'intentos'})
+# Como mucho un aviso por mensaje y proceso en este intervalo: el fingerprint los agrupa en una
+# incidencia, pero cada envío gasta cuota (5.000 errores al mes) y un fallo sistémico avisaría
+# en cada evento. Los que se callan se cuentan en el siguiente como 'suprimidos'
+INTERVALO_AVISOS_SEG = 15 * 60
+_avisos_enviados = {}  # mensaje -> (instante del último envío, avisos callados desde entonces)
+_cerrojo_avisos = threading.Lock()
+_TIPO_DE_EVENTO = re.compile(r'[a-z0-9_.]{1,64}')  # inspeccion.completada, pdf.listo…
+
+
+def _es_recuento(valor):
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def _datos_de_aviso(datos):
+    limpios = {}
+    for clave, valor in datos.items():
+        if clave not in DATOS_DE_AVISO:
+            continue
+        if _es_recuento(valor):
+            limpios[clave] = valor
+        elif isinstance(valor, dict):
+            # {tipo de evento: recuento}
+            recuentos = {
+                tipo: n for tipo, n in valor.items()
+                if isinstance(tipo, str) and _TIPO_DE_EVENTO.fullmatch(tipo) and _es_recuento(n)
+            }
+            if recuentos:
+                limpios[clave] = recuentos
+    return limpios
+
+
+def _turno_de_aviso(mensaje):
+    """None si hay que callar este aviso; si no, cuántos se callaron desde el último."""
+    ahora = time.monotonic()
+    with _cerrojo_avisos:
+        ultimo, callados = _avisos_enviados.get(mensaje, (None, 0))
+        if ultimo is not None and ahora - ultimo < INTERVALO_AVISOS_SEG:
+            _avisos_enviados[mensaje] = (ultimo, callados + 1)
+            return None
+        _avisos_enviados[mensaje] = (ahora, 0)
+        return callados
+
+
+def avisar(mensaje, **datos):
+    """Lleva a Sentry un fallo que solo dejaba un log (los logs no se envían): una incidencia
+    por mensaje, con los datos de DATOS_DE_AVISO, y no más de uno por INTERVALO_AVISOS_SEG.
+    El mensaje tiene que ser fijo, sin valores interpolados: va tal cual y agrupa las
+    incidencias. Sin Sentry no hace nada y nunca lanza."""
+    try:
+        if not sentry_sdk.get_client().is_active():
+            return
+        callados = _turno_de_aviso(mensaje)
+        if callados is None:
+            return
+        with sentry_sdk.new_scope() as ambito:
+            ambito.fingerprint = ['checkit-aviso', mensaje]
+            limpios = _datos_de_aviso(datos)
+            if callados:
+                limpios['suprimidos'] = callados
+            if limpios:
+                ambito.set_context('aviso', limpios)
+            sentry_sdk.capture_message(mensaje, level='error')
+    except Exception:
+        logger.exception('No se pudo enviar el aviso a Sentry: %s', mensaje)
+
+
 def opciones_sentry(entorno='production', version=None, muestreo_trazas=0.1):
     muestreo = float(muestreo_trazas)
     # Si no, el SDK descartaría cada traza con un aviso; así configurar_sentry lo avisa una vez
@@ -149,6 +223,6 @@ def configurar_sentry(dsn, entorno='production', version=None, muestreo_trazas=0
     try:
         sentry_sdk.init(dsn=dsn.strip(), **opciones_sentry(entorno, version, muestreo_trazas), **extra)
     except Exception:
-        logging.getLogger(__name__).exception('Sentry no se pudo iniciar: la aplicación sigue sin él')
+        logger.exception('Sentry no se pudo iniciar: la aplicación sigue sin él')
         return False
     return True

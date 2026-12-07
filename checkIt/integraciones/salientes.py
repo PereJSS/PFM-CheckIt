@@ -26,6 +26,8 @@ from django.utils import timezone
 from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url
 
+from core.observabilidad import avisar
+
 from .models import EVENTO_INSPECCION_REABIERTA, EVENTO_PDF_LISTO, EntregaWebhook, EventoSaliente, WebhookDestino
 
 logger = logging.getLogger(__name__)
@@ -320,6 +322,11 @@ def _version_y_evidencias(inspeccion_id, manifiesto):
     version, fotos = leer_manifiesto(manifiesto)
     if version is None:
         logger.error('Webhook de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion_id)
+        # Al confirmar: se construye dentro de la transacción del cambio que origina el evento, y
+        # si esta se deshace no hay nada que avisar. Fuera de una transacción, en el acto
+        transaction.on_commit(lambda: avisar(
+            'Webhook con un manifiesto guardado que no se puede interpretar', inspeccion_id=inspeccion_id,
+        ), robust=True)
     return version, fotos
 
 
@@ -476,6 +483,8 @@ def despachar_pendientes(limite=100):
     if descartados:
         logger.error("%s eventos salientes descartados sin entregar (fuera de la ventana de despacho): %s",
                      descartados, por_tipo)
+        avisar('Webhooks salientes descartados sin entregar: fuera de la ventana de despacho',
+               eventos=descartados, por_tipo=por_tipo)
     ids = list(
         EventoSaliente.objects.filter(estado=EventoSaliente.Estado.PENDIENTE, creado__lt=ahora - GRACIA_DESPACHO)
         .order_by('creado').values_list('pk', flat=True)[:limite]
@@ -502,6 +511,8 @@ def _fallo_despacho(evento_id, exc):
     pendiente.update(intentos=F('intentos') + 1, error=f'Error al despachar: {type(exc).__name__}')
     if pendiente.filter(intentos__gte=MAX_INTENTOS_DESPACHO).update(estado=EventoSaliente.Estado.DESCARTADO):
         logger.error("Evento saliente %s descartado tras %s intentos de despacho", evento_id, MAX_INTENTOS_DESPACHO)
+        avisar('Webhook saliente descartado tras agotar los intentos de despacho',
+               evento_id=evento_id, intentos=MAX_INTENTOS_DESPACHO)
 
 
 # --- Entrega ---
