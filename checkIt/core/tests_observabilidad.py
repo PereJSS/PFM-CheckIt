@@ -295,10 +295,11 @@ class AvisoTest(TestCase):
         # llamada, y un literal aquí saldría como código fuente, no como dato
         token, _, texto_log, mensaje_error = SECRETOS[-4:]
         [evento] = self._enviar(
-            'Aviso', evento_id=7, url=f'https://hooks.example/{token}', eventos=texto_log,
+            'Aviso', evento_id=7, destino_id=3, url=f'https://hooks.example/{token}', eventos=texto_log,
             por_tipo={'inspeccion.completada': 1, 'x': mensaje_error, mensaje_error: 2}, inspeccion_id=None,
         )
-        self.assertEqual(evento['contexts']['aviso'], {'evento_id': 7, 'por_tipo': {'inspeccion.completada': 1}})
+        self.assertEqual(evento['contexts']['aviso'],
+                         {'evento_id': 7, 'destino_id': 3, 'por_tipo': {'inspeccion.completada': 1}})
         texto = self.transporte.texto()
         for secreto in (token, texto_log, mensaje_error):
             self.assertNotIn(secreto, texto)

@@ -1537,7 +1537,8 @@ class BarridoOutboxTest(BaseSalientesTest):
         self.assertEqual(EntregaWebhook.objects.count(), 1)
         mock_encolar.assert_called_once()
         evento.refresh_from_db()
-        self.assertEqual((evento.estado, evento.intentos, evento.error), ('DESPACHADO', 0, ''))
+        self.assertEqual((evento.estado, evento.intentos, evento.error),
+                         ('DESPACHADO', 0, '1 destino borrado durante el despacho: se omitió.'))
 
     def test_despacha_los_pendientes_pasada_la_gracia(self, mock_encolar):
         from .salientes import despachar_pendientes
@@ -1658,6 +1659,66 @@ class SecuenciaTest(BaseSalientesTest):
         self.assertEqual(
             list(WebhookDestino.objects.order_by('pk').values_list('ultima_secuencia', flat=True)), [0, 0],
         )
+
+    def test_si_la_secuencia_retrocede_salta_hacia_delante_y_avisa(self, mock_encolar):
+        # SQL a mano o una restauración parcial: el siguiente número ya lo tiene una entrega
+        otro = WebhookDestino.objects.create(owner=self.admin, url='https://b.example.com/hook')
+        for _ in range(3):
+            self._emitir()
+        WebhookDestino.objects.filter(pk=self.destino.pk).update(ultima_secuencia=1)
+        with patch('integraciones.salientes.avisar') as aviso, \
+                self.assertLogs('integraciones.salientes', level='WARNING'):
+            self._emitir()
+        evento = EventoSaliente.objects.latest('pk')
+        self.assertEqual((evento.estado, evento.intentos, evento.error), ('DESPACHADO', 0, ''))
+        # Los dos destinos reciben el evento con la secuencia que esperan
+        self.assertEqual(
+            dict(EntregaWebhook.objects.filter(evento_saliente=evento).values_list('destino_id', 'secuencia')),
+            {self.destino.pk: 4, otro.pk: 4},
+        )
+        self.assertEqual(
+            list(WebhookDestino.objects.filter(pk__in=[self.destino.pk, otro.pk]).order_by('pk')
+                 .values_list('ultima_secuencia', flat=True)), [4, 4],
+        )
+        aviso.assert_called_once_with(
+            'Webhook saliente: la secuencia de un destino retrocedió y se saltó hacia delante',
+            evento_id=evento.pk, destino_id=self.destino.pk,
+        )
+        # El siguiente sigue la secuencia sin más avisos
+        with patch('integraciones.salientes.avisar') as aviso:
+            self._emitir()
+        self.assertEqual(EntregaWebhook.objects.filter(destino=self.destino).latest('pk').secuencia, 5)
+        aviso.assert_not_called()
+
+    def test_un_fallo_que_no_es_de_secuencia_no_avisa_de_retroceso(self, mock_encolar):
+        with patch('integraciones.salientes._siguiente_secuencia', side_effect=RuntimeError('boom')), \
+                patch('integraciones.salientes.avisar') as aviso, \
+                self.assertLogs('integraciones.salientes', level='ERROR'):
+            self._emitir()
+        self.assertEqual(EventoSaliente.objects.get().error, 'Error al despachar: RuntimeError')
+        aviso.assert_not_called()
+
+    def test_los_destinos_omitidos_quedan_anotados_en_el_evento(self, mock_encolar):
+        from . import salientes
+        otro = WebhookDestino.objects.create(owner=self.admin, url='https://b.example.com/hook')
+        tercero = WebhookDestino.objects.create(owner=self.admin, url='https://c.example.com/hook')
+        original = salientes._siguiente_secuencia
+        # Borrados después de leer la lista de destinos (ver tests_concurrencia)
+        borrados = {otro.pk, tercero.pk}
+        with patch('integraciones.salientes._siguiente_secuencia',
+                   side_effect=lambda pk: None if pk in borrados else original(pk)):
+            self._emitir()
+        evento = EventoSaliente.objects.get()
+        self.assertEqual(evento.estado, EventoSaliente.Estado.DESPACHADO)
+        self.assertEqual(evento.error, '2 destinos borrados durante el despacho: se omitieron.')
+        borrados = {otro.pk}
+        with patch('integraciones.salientes._siguiente_secuencia',
+                   side_effect=lambda pk: None if pk in borrados else original(pk)):
+            self._emitir()
+        self.assertEqual(EventoSaliente.objects.latest('pk').error,
+                         '1 destino borrado durante el despacho: se omitió.')
+        self._emitir()
+        self.assertEqual(EventoSaliente.objects.latest('pk').error, '')
 
     def test_destino_inactivo_o_sin_suscripcion_no_consume_numero(self, mock_encolar):
         inactivo = WebhookDestino.objects.create(owner=self.admin, url='https://b.example.com', activo=False)

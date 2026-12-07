@@ -120,7 +120,7 @@ def _muestreador(muestreo):
 
 # Lo único que puede llevar un aviso: recuentos, ids internos y tipos de evento. Lo demás
 # (la URL de un webhook, el texto de un error) se descarta aunque quien avisa lo pase
-DATOS_DE_AVISO = frozenset({'eventos', 'por_tipo', 'evento_id', 'inspeccion_id', 'intentos'})
+DATOS_DE_AVISO = frozenset({'eventos', 'por_tipo', 'evento_id', 'inspeccion_id', 'destino_id', 'intentos'})
 # Como mucho un aviso por mensaje y proceso en este intervalo: el fingerprint los agrupa en una
 # incidencia, pero cada envío gasta cuota (5.000 errores al mes) y un fallo sistémico avisaría
 # en cada evento. Los que se callan se cuentan en el siguiente como 'suprimidos'

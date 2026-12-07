@@ -234,10 +234,10 @@ class DespachoConcurrenteTest(TransactionTestCase):
         self.assertEqual(destino.ultima_secuencia, len(entregas))
         return [e.secuencia for e in entregas]
 
-    def _assert_despachados(self, *eventos):
+    def _assert_despachados(self, *eventos, error=''):
         for evento in eventos:
             evento.refresh_from_db()
-            self.assertEqual((evento.estado, evento.intentos, evento.error), ('DESPACHADO', 0, ''))
+            self.assertEqual((evento.estado, evento.intentos, evento.error), ('DESPACHADO', 0, error))
 
     def test_el_mismo_evento_a_la_vez_se_reparte_una_vez(self):
         # En línea y por el barrido: el segundo espera y ve el evento ya despachado
@@ -376,7 +376,7 @@ class DespachoConcurrenteTest(TransactionTestCase):
 
         self.assertEqual([e.destino_id for e in despacho.entregas], [otro.pk])
         self.assertEqual(self._secuencias(otro), [1])
-        self._assert_despachados(despacho.evento)
+        self._assert_despachados(despacho.evento, error='1 destino borrado durante el despacho: se omitió.')
 
     def test_borrar_un_destino_que_el_despacho_tiene_bloqueado_no_falla(self):
         self._borrar_destino_bloqueado('instancia')
