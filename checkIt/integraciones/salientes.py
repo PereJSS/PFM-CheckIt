@@ -21,7 +21,7 @@ import requests
 from celery.exceptions import SoftTimeLimitExceeded
 from decouple import config
 from django.db import transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Max
 from django.utils import timezone
 from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url
@@ -420,6 +420,24 @@ def emitir_evento(tipo, inspeccion, extra=None):
     return registrar_evento(tipo, inspeccion, extra=extra)
 
 
+def _saltar_secuencia(destino_id):
+    """El número que le tocaba a un destino ya lo tiene una de sus entregas: alguien hizo
+    retroceder ultima_secuencia (SQL a mano, restauración parcial). Se salta hacia delante,
+    a la siguiente de la mayor entregada: el PMS recibe la secuencia que espera y ningún
+    destino pierde el evento. La fila del destino ya está bloqueada por _siguiente_secuencia."""
+    mayor = EntregaWebhook.objects.filter(destino_id=destino_id).aggregate(m=Max('secuencia'))['m'] or 0
+    WebhookDestino.objects.filter(pk=destino_id).update(ultima_secuencia=mayor + 1)
+    return mayor + 1
+
+
+def _nota_omitidos(omitidos):
+    if not omitidos:
+        return ''
+    if omitidos == 1:
+        return '1 destino borrado durante el despacho: se omitió.'
+    return f'{omitidos} destinos borrados durante el despacho: se omitieron.'
+
+
 def despachar_evento(evento_id):
     """
     Reparte un evento PENDIENTE del outbox: una EntregaWebhook por destino, encoladas
@@ -442,18 +460,30 @@ def despachar_evento(evento_id):
                 datos = _reconstruir_datos(evento)
             datos = _con_enlace_pdf(evento.tipo, evento.inspeccion_id, datos)
             entregas = []
+            omitidos = 0
             for destino in _destinos_suscritos(evento.owner_id, evento.tipo, hasta=evento.creado):
                 secuencia = _siguiente_secuencia(destino.pk)
                 if secuencia is None:
                     # Lo borraron después de leer la lista: los demás destinos reciben el evento igual
                     logger.info("Destino %s borrado durante el despacho del evento %s: se omite", destino.pk, evento.pk)
+                    omitidos += 1
                     continue
+                # Antes de crear: si no, la restricción única haría fallar el despacho a todos
+                # los destinos en cada reintento hasta descartar el evento
+                if EntregaWebhook.objects.filter(destino_id=destino.pk, secuencia=secuencia).exists():
+                    retrocedida, secuencia = secuencia, _saltar_secuencia(destino.pk)
+                    logger.warning("Destino %s: la secuencia %s ya estaba usada (ultima_secuencia retrocedió); "
+                                   "se salta a %s", destino.pk, retrocedida, secuencia)
+                    transaction.on_commit(lambda destino_id=destino.pk: avisar(
+                        'Webhook saliente: la secuencia de un destino retrocedió y se saltó hacia delante',
+                        evento_id=evento.pk, destino_id=destino_id,
+                    ), robust=True)
                 entregas.append(EntregaWebhook.objects.create(
                     destino=destino, evento=evento.tipo, event_id=evento.event_id, evento_saliente=evento,
                     inspeccion_id=evento.inspeccion_id, secuencia=secuencia,
                     payload=_sobre(evento.event_id, evento.tipo, datos, evento.creado, secuencia),
                 ))
-            _cerrar_evento(evento.pk, EventoSaliente.Estado.DESPACHADO)
+            _cerrar_evento(evento.pk, EventoSaliente.Estado.DESPACHADO, _nota_omitidos(omitidos))
             for entrega in entregas:
                 # robust: un fallo al encolar no es un fallo del despacho (ya está DESPACHADO)
                 transaction.on_commit(lambda pk=entrega.pk: encolar_entrega(pk), robust=True)
