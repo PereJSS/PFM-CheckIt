@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlsplit
 
 import sentry_sdk
+from celery.signals import task_success
 from sentry_sdk.integrations.celery import CeleryIntegration
 from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -73,6 +74,82 @@ def _sin_mensajes(evento, _pista):
     for excepcion in (evento.get('exception') or {}).get('values') or []:
         excepcion.pop('value', None)
     return evento
+
+
+# SQLSTATE de Postgres que significan «la BD no responde», no «la consulta está mal»: la clase
+# 08 (conexión) y el servidor que se apaga, se ha caído o aún no acepta conexiones
+_SQLSTATE_SIN_CONEXION = ('57P01', '57P02', '57P03')
+
+
+def _es_caida_de_conexion(excepcion):
+    """La OperationalError de Django que envuelve un fallo de conexión de psycopg. Sin
+    SQLSTATE: psycopg no llegó a hablar con el servidor (conexión rechazada o cortada; el
+    «the database system is shutting down» al conectar también llega así)."""
+    from django.db import OperationalError
+
+    if not isinstance(excepcion, OperationalError):
+        return False
+    import psycopg
+
+    causa = excepcion.__cause__
+    if not isinstance(causa, psycopg.OperationalError):
+        return False
+    sqlstate = causa.sqlstate
+    return sqlstate is None or sqlstate.startswith('08') or sqlstate in _SQLSTATE_SIN_CONEXION
+
+
+def _es_tarea_periodica(evento):
+    from django.conf import settings
+
+    if (evento.get('transaction_info') or {}).get('source') != 'task':
+        return False
+    programadas = getattr(settings, 'CELERY_BEAT_SCHEDULE', None) or {}
+    return evento.get('transaction') in {entrada.get('task') for entrada in programadas.values()}
+
+
+# Fallos de conexión seguidos de una misma tarea periódica que se callan. El mantenimiento del
+# 8 dic tumbó dos latidos (cada 2 min); si una tarea sigue sin conexión pasado esto (p. ej. la
+# pierde siempre a mitad de ejecución mientras el latido va bien), el monitor no lo vería: avisa
+FALLOS_DE_BD_TOLERADOS = 3
+_caidas_seguidas = {}  # tarea -> fallos de conexión seguidos en este proceso
+_cerrojo_caidas = threading.Lock()
+
+
+def _caida_tolerada(tarea):
+    with _cerrojo_caidas:
+        _caidas_seguidas[tarea] = _caidas_seguidas.get(tarea, 0) + 1
+        return _caidas_seguidas[tarea] <= FALLOS_DE_BD_TOLERADOS
+
+
+@task_success.connect
+def _tarea_sin_caida(sender=None, **_kwargs):
+    """Una tarea que termina bien vuelve a empezar la cuenta."""
+    with _cerrojo_caidas:
+        _caidas_seguidas.pop(getattr(sender, 'name', None), None)
+
+
+def _sin_caidas_de_bd_en_tareas_periodicas(evento, pista):
+    """El mantenimiento programado de Render Postgres corta la BD unos minutos y cada tarea
+    periódica que cae en el hueco abría una incidencia con su correo. Esas no se envían: el
+    beat las repite en minutos y, si la caída dura, la detecta el monitor de /healthz/celery
+    (el latido comprueba la BD). Eso vale también para lo que no es mantenimiento (una
+    DATABASE_URL mala, conexiones agotadas): el latido cae igual y avisa el monitor, no cada
+    tarea. Tras FALLOS_DE_BD_TOLERADOS seguidos de la misma tarea, avisa igual. Los fallos de
+    la web y de las tareas a demanda sí llegan.
+    Si el filtro falla, el evento sale: mejor un aviso de más que uno perdido."""
+    try:
+        excepcion = ((pista or {}).get('exc_info') or (None, None, None))[1]
+        if (_es_caida_de_conexion(excepcion) and _es_tarea_periodica(evento)
+                and _caida_tolerada(evento['transaction'])):
+            return None
+    except Exception:
+        logger.warning('No se pudo filtrar una caída de la BD; el evento sale igual', exc_info=True)
+    return evento
+
+
+def _antes_de_enviar(evento, pista):
+    evento = _sin_caidas_de_bd_en_tareas_periodicas(evento, pista)
+    return None if evento is None else _sin_mensajes(evento, pista)
 
 
 def _valor(atributo):
@@ -202,7 +279,7 @@ def opciones_sentry(entorno='production', version=None, muestreo_trazas=0.1):
         # Doble seguro además de http_bodies=[]
         'max_request_body_size': 'never',
         'before_breadcrumb': _sin_valores_sql,
-        'before_send': _sin_mensajes,
+        'before_send': _antes_de_enviar,
         'before_send_span': _span_sin_rutas_salientes,
         'integrations': [
             DjangoIntegration(), CeleryIntegration(),
