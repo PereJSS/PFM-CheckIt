@@ -12,8 +12,11 @@ import time
 from unittest import skipUnless
 from unittest.mock import patch
 
+from django.contrib.admin.models import DELETION, LogEntry
+from django.contrib.messages import get_messages
 from django.db import DEFAULT_DB_ALIAS, connection, transaction
 from django.test import TransactionTestCase
+from django.urls import reverse
 
 from inspecciones.models import Inspeccion
 from propiedades.models import Propiedad
@@ -502,3 +505,56 @@ class DespachoConcurrenteTest(TransactionTestCase):
             cursor.execute('SHOW lock_timeout')
             self.assertEqual(cursor.fetchone()[0], '7s')
 
+    # --- Admin de Django con bloqueos reales (tests_admin_borrado lo simula con un parche) ---
+
+    def _admin_con_despacho_colgado(self):
+        """Un superusuario en el cliente de pruebas y un despacho real parado con el evento y
+        el destino bloqueados; el tope de espera del borrado, bajado para no esperar 5 s."""
+        root = User.objects.create_superuser(username='root_conc', password='x', email='root@example.com')
+        self.client.force_login(root)
+        espera = patch('integraciones.signals.ESPERA_BORRADO_SEG', 0.3)
+        espera.start()
+        self.addCleanup(espera.stop)
+        despacho = Despacho(self._evento())
+        pausa = self._pausa()
+        self._interceptar_secuencia(despues=pausa.parar)
+        self._lanzar(despacho)
+        self._esperar_pausa(pausa)
+        return despacho, pausa
+
+    def _assert_aviso_del_admin(self, respuesta, vuelta):
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(respuesta['Location'], vuelta)
+        avisos = [str(m) for m in get_messages(respuesta.wsgi_request)]
+        self.assertEqual(avisos, [str(BorradoOcupado.default_detail)])
+        # En la misma transacción que el borrado: si quedara, el historial diría que se borró
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
+
+    def test_el_admin_avisa_si_el_destino_esta_en_un_despacho_y_luego_lo_borra(self):
+        despacho, pausa = self._admin_con_despacho_colgado()
+        url = reverse('admin:integraciones_webhookdestino_delete', args=[self.destino.pk])
+
+        self._assert_aviso_del_admin(self.client.post(url, {'post': 'yes'}), url)
+        self.assertTrue(WebhookDestino.objects.filter(pk=self.destino.pk).exists())
+
+        pausa.seguir.set()
+        self._terminar(despacho)
+        self._assert_despachados(despacho.evento)
+        # La conexión del admin no quedó rota: al repetirlo, borra y lo anota una vez
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 302)
+        self.assertFalse(WebhookDestino.objects.filter(pk=self.destino.pk).exists())
+        self.assertEqual(LogEntry.objects.filter(action_flag=DELETION).count(), 1)
+
+    def test_el_admin_avisa_si_borra_en_bloque_una_inspeccion_en_un_despacho(self):
+        despacho, pausa = self._admin_con_despacho_colgado()
+        url = reverse('admin:inspecciones_inspeccion_changelist')
+        datos = {'action': 'delete_selected', '_selected_action': [self.inspeccion.pk], 'post': 'yes'}
+
+        self._assert_aviso_del_admin(self.client.post(url, datos), url)
+        self.assertTrue(Inspeccion.objects.filter(pk=self.inspeccion.pk).exists())
+
+        pausa.seguir.set()
+        self._terminar(despacho)
+        self.assertEqual(self.client.post(url, datos).status_code, 302)
+        self.assertFalse(Inspeccion.objects.filter(pk=self.inspeccion.pk).exists())
+        self.assertEqual(LogEntry.objects.filter(action_flag=DELETION).count(), 1)
