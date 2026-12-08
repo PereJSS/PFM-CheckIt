@@ -510,7 +510,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, propiedad: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Selecciona una propiedad…</option>
                       {propiedades.map((p) => (
@@ -529,7 +529,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, operario: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Selecciona un operario…</option>
                       {operarios.map((o) => (
@@ -565,22 +565,22 @@ export default function AdminPage() {
               <table className="min-w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50">
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-16">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-16">
                       ID
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Propiedad
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Operario
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Fecha
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Estado
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Informe
                     </th>
                   </tr>
@@ -597,16 +597,16 @@ export default function AdminPage() {
                         key={insp.id}
                         className="hover:bg-slate-50 transition"
                       >
-                        <td className="px-5 py-3.5 font-mono text-xs text-slate-500">
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
                           #{insp.id}
                         </td>
                         <td className="px-5 py-3.5 font-medium text-slate-800">
                           {insp.propiedad_nombre}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500">
+                        <td className="px-5 py-3.5 text-slate-600">
                           {insp.operario_nombre ?? "—"}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500">
+                        <td className="px-5 py-3.5 text-slate-600">
                           {new Date(insp.fecha_creacion).toLocaleDateString(
                             "es-ES",
                           )}
@@ -618,7 +618,7 @@ export default function AdminPage() {
                             {badge.label}
                           </span>
                           {insp.checklist_resumen && (
-                            <span className="block mt-1 text-xs text-slate-500">
+                            <span className="block mt-1 text-xs text-slate-600">
                               {`${insp.checklist_resumen.puntos - insp.checklist_resumen.sin_marcar} de ${insp.checklist_resumen.puntos} puntos`}
                               {insp.checklist_resumen.danos > 0 &&
                                 ` · ${insp.checklist_resumen.danos} ${insp.checklist_resumen.danos === 1 ? "daño" : "daños"}`}
@@ -650,7 +650,7 @@ export default function AdminPage() {
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-slate-500 text-xs italic">
+                              <span className="text-slate-600 text-xs italic">
                                 Pendiente de operario
                               </span>
                               {!insp.checklist_resumen && plantillas.length > 0 && (
@@ -725,7 +725,7 @@ export default function AdminPage() {
                       }
                       required
                       placeholder="Piso Calle Mayor 3"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {fieldErr(propErrors, "nombre")}
                   </div>
@@ -743,7 +743,7 @@ export default function AdminPage() {
                       }
                       required
                       placeholder="Calle Mayor 3, 2ºA, 28001 Madrid"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {fieldErr(propErrors, "direccion")}
                   </div>
@@ -761,7 +761,7 @@ export default function AdminPage() {
                       }
                       rows={3}
                       placeholder="Notas adicionales sobre la propiedad…"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
                     />
                   </div>
                   <div>
@@ -788,7 +788,7 @@ export default function AdminPage() {
                           ? "prop-external-id-ayuda prop-external-id-error"
                           : "prop-external-id-ayuda"
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     <p
                       id="prop-external-id-ayuda"
@@ -829,7 +829,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setPropForm((f) => ({ ...f, plantilla_checklist: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
                     >
                       <option value="">
                         {`Por defecto del cliente (${plantillas.find((p) => p.por_defecto)?.nombre ?? "ninguna"})`}
@@ -880,19 +880,19 @@ export default function AdminPage() {
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Nombre
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Dirección
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Descripción
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         ID externo
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-28">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-28">
                         Acciones
                       </th>
                     </tr>
@@ -902,19 +902,19 @@ export default function AdminPage() {
                       <tr key={p.id} className="hover:bg-slate-50 transition">
                         <td className="px-5 py-3.5 font-medium text-slate-800">
                           {p.nombre}
-                          <span className="block text-xs font-normal text-slate-500">
+                          <span className="block text-xs font-normal text-slate-600">
                             {p.plantilla_efectiva
                               ? `Checklist: ${p.plantilla_efectiva.nombre}${p.plantilla_efectiva.origen === "defecto" ? " (por defecto)" : ""}`
                               : "Sin checklist"}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500">
+                        <td className="px-5 py-3.5 text-slate-600">
                           {p.direccion}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500 italic">
+                        <td className="px-5 py-3.5 text-slate-600 italic">
                           {p.descripcion || "—"}
                         </td>
-                        <td className="px-5 py-3.5 font-mono text-xs text-slate-500">
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
                           {p.external_id || "—"}
                         </td>
                         <td className="px-5 py-3.5">
@@ -985,7 +985,7 @@ export default function AdminPage() {
                         setOpForm((f) => ({ ...f, first_name: e.target.value }))
                       }
                       placeholder="Juan"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
                   <div>
@@ -998,7 +998,7 @@ export default function AdminPage() {
                         setOpForm((f) => ({ ...f, last_name: e.target.value }))
                       }
                       placeholder="Pérez"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
                   <div>
@@ -1012,7 +1012,7 @@ export default function AdminPage() {
                       }
                       required
                       placeholder="juan_perez"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {fieldErr(opErrors, "username")}
                   </div>
@@ -1027,7 +1027,7 @@ export default function AdminPage() {
                         setOpForm((f) => ({ ...f, email: e.target.value }))
                       }
                       placeholder="juan@empresa.com"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {fieldErr(opErrors, "email")}
                   </div>
@@ -1042,7 +1042,7 @@ export default function AdminPage() {
                         setOpForm((f) => ({ ...f, password: e.target.value }))
                       }
                       required
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {fieldErr(opErrors, "password")}
                   </div>
@@ -1073,16 +1073,16 @@ export default function AdminPage() {
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Nombre
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Usuario
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Correo
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-24">
+                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-24">
                         Acciones
                       </th>
                     </tr>
@@ -1093,10 +1093,10 @@ export default function AdminPage() {
                         <td className="px-5 py-3.5 font-medium text-slate-800">
                           {o.nombre}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500 font-mono text-xs">
+                        <td className="px-5 py-3.5 text-slate-600 font-mono text-xs">
                           {o.username}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-500">
+                        <td className="px-5 py-3.5 text-slate-600">
                           {o.email || "—"}
                         </td>
                         <td className="px-5 py-3.5">

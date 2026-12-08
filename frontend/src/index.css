@@ -36,3 +36,16 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+/* WCAG 2.3.3: quien pide menos movimiento no ve transiciones (colores al pasar, desplazamiento
+   suave). Una regla global en vez de motion-safe: en cada clase: cubre también el código nuevo.
+   animate-spin se queda: indica que algo está cargando. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

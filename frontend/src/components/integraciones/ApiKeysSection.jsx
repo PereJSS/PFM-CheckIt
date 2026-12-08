@@ -137,7 +137,7 @@ export default function ApiKeysSection() {
               type="checkbox"
               checked={mostrarRevocadas}
               onChange={(e) => setMostrarRevocadas(e.target.checked)}
-              className="rounded border-slate-300"
+              className="rounded"
             />
             Mostrar revocadas
           </label>
