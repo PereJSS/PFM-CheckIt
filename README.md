@@ -234,6 +234,7 @@ El proyecto usa python-decouple. Variables disponibles:
 | `DB_PORT`             | No          | Puerto PostgreSQL (por defecto `5432`)               |
 | `CORS_ALLOWED_ORIGINS`| No          | Orígenes permitidos para CORS                        |
 | `CSRF_TRUSTED_ORIGINS`| No          | Orígenes de confianza para CSRF                      |
+| `SECURE_HSTS_SECONDS` | No          | HSTS de la API en segundos (por defecto 1 año fuera de `DEBUG`; `0` lo retira). Fuera de `DEBUG` se confía en `X-Forwarded-Proto` del proxy de Render |
 
 Ejemplo mínimo de .env para desarrollo local (sin Redis):
 
@@ -615,6 +616,12 @@ Admin se da de alta con su invitación
                 -> admin sondea estado (claim-report-status)
                   -> descarga informe cuando pdf_estado=LISTO
 ```
+
+---
+
+## Marcha atrás y recuperación
+
+Cómo volver a un deploy anterior (Render y Vercel), restaurar Postgres (PITR a una instancia nueva) y qué no tiene copia (R2, cola de Celery): [`docs/recuperacion.md`](docs/recuperacion.md).
 
 ---
 
