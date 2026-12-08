@@ -16,21 +16,24 @@ from pathlib import Path
 from unittest.mock import patch
 from wsgiref.util import setup_testing_defaults
 
+import psycopg
 import requests
 import sentry_sdk
+from psycopg import errors as errores_pg
 from django.core.signals import request_finished, request_started
 from django.core.wsgi import get_wsgi_application
-from django.db import close_old_connections
+from django.db import OperationalError as OperationalErrorDjango, close_old_connections
 from django.http import HttpResponse
 from django.test import TestCase, override_settings
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 from sentry_sdk.transport import Transport
 
+from core.celery import app as app_celery
 from users.models import User
 
 from .observabilidad import (
-    INTERVALO_AVISOS_SEG, RUTAS_SIN_TRAZAS, _muestreador, _sin_valores_sql, _span_sin_rutas_salientes, avisar,
+    FALLOS_DE_BD_TOLERADOS, INTERVALO_AVISOS_SEG, RUTAS_SIN_TRAZAS, _muestreador, _sin_valores_sql, _span_sin_rutas_salientes, avisar,
     configurar_sentry, opciones_sentry,
 )
 from .salud import RUTA_CELERY, RUTA_WEB
@@ -366,3 +369,121 @@ class SettingsTest(TestCase):
 
     def test_con_dsn_mal_escrito_la_aplicacion_arranca(self):
         self.assertEqual(self._cliente_activo(SENTRY_DSN='no-es-un-dsn'), 'False')
+
+
+@app_celery.task(name='core.tests_observabilidad.tarea_que_falla')
+def tarea_que_falla(sqlstate=None, conexion=True, falla=True, causa_psycopg=True):
+    """Falla como falla el ORM: la OperationalError de Django envuelve la de psycopg."""
+    if not falla:
+        return 'ok'
+    if not causa_psycopg:
+        raise OperationalErrorDjango('database is locked')  # SQLite, sin psycopg detrás
+    if not conexion:
+        raise ValueError('no es de la base de datos')
+    causa = errores_pg.lookup(sqlstate)('x') if sqlstate else psycopg.OperationalError('connection refused')
+    try:
+        raise causa
+    except psycopg.Error as exc:
+        raise OperationalErrorDjango('x') from exc
+
+
+PERIODICA = {'prueba': {'task': 'core.tests_observabilidad.tarea_que_falla', 'schedule': 60.0}}
+
+
+class CaidaDeLaBaseDeDatosTest(TestCase):
+    """El mantenimiento programado de Render Postgres corta la BD unos minutos: las tareas
+    periódicas que caen en ese hueco fallaban y abrían 4 incidencias con su correo. Una tarea
+    periódica que falla porque la BD no responde no avisa (vuelve a ejecutarse en minutos y,
+    si la caída dura, la detecta el monitor de /healthz/celery: el latido comprueba la BD).
+    Cualquier otro fallo, y los de las tareas a demanda o la web, sí."""
+
+    def setUp(self):
+        self.transporte = TransporteEnMemoria()
+        self.assertTrue(configurar_sentry(DSN_FALSO, transport=self.transporte))
+        self.addCleanup(_sin_sentry)
+        # Cada test empieza sin fallos seguidos (el contador es del proceso)
+        contador = patch.dict('core.observabilidad._caidas_seguidas', clear=True)
+        contador.start()
+        self.addCleanup(contador.stop)
+
+    def _ejecutar(self, tarea, *args, **kwargs):
+        """Los eventos que deja esta ejecución."""
+        antes = len(self.transporte.eventos())
+        resultado = tarea.apply(args=args, kwargs=kwargs)
+        self.assertTrue(resultado.failed())
+        sentry_sdk.flush()
+        return self.transporte.eventos()[antes:]
+
+    @override_settings(CELERY_BEAT_SCHEDULE=PERIODICA)
+    def test_una_tarea_periodica_sin_conexion_no_avisa(self):
+        # Sin código: conexión rechazada; 57P03: «the database system is shutting down»
+        # (el de las 06:00 del 8 dic); 57P01: la cerró el administrador; 08006: se perdió
+        for sqlstate in (None, '57P03', '57P01', '57P02', '08006', '08001'):
+            with self.subTest(sqlstate=sqlstate), patch.dict('core.observabilidad._caidas_seguidas', clear=True):
+                self.assertEqual(self._ejecutar(tarea_que_falla, sqlstate), [])
+
+    @override_settings(CELERY_BEAT_SCHEDULE=PERIODICA)
+    def test_una_tarea_periodica_con_otro_fallo_avisa(self):
+        # 55P03: no se pudo tomar un bloqueo; la BD responde, así que es un fallo de verdad
+        [evento] = self._ejecutar(tarea_que_falla, '55P03')
+        self.assertEqual(evento['exception']['values'][-1]['type'], 'OperationalError')
+        [evento] = self._ejecutar(tarea_que_falla, conexion=False)
+        self.assertEqual(evento['exception']['values'][-1]['type'], 'ValueError')
+
+    @override_settings(CELERY_BEAT_SCHEDULE=PERIODICA)
+    def test_una_operational_error_sin_psycopg_detras_avisa(self):
+        self.assertEqual(len(self._ejecutar(tarea_que_falla, causa_psycopg=False)), 1)
+
+    @override_settings(CELERY_BEAT_SCHEDULE=PERIODICA)
+    def test_si_la_misma_tarea_sigue_sin_conexion_avisa(self):
+        # Una tarea que pierde la conexión siempre (p. ej. a mitad de ejecución) mientras el
+        # latido sigue sano: el monitor no lo vería. Tras FALLOS_DE_BD_TOLERADOS seguidos, avisa
+        for _ in range(FALLOS_DE_BD_TOLERADOS):
+            self.assertEqual(self._ejecutar(tarea_que_falla, '57P01'), [])
+        self.assertEqual(len(self._ejecutar(tarea_que_falla, '57P01')), 1)
+        self.assertEqual(len(self._ejecutar(tarea_que_falla, '57P01')), 1)
+        # Un éxito pone la cuenta a cero
+        self.assertTrue(tarea_que_falla.apply(kwargs={'falla': False}).successful())
+        self.assertEqual(self._ejecutar(tarea_que_falla, '57P01'), [])
+
+    @override_settings(CELERY_BEAT_SCHEDULE=PERIODICA)
+    def test_la_cuenta_es_de_cada_tarea(self):
+        for _ in range(FALLOS_DE_BD_TOLERADOS):
+            self._ejecutar(tarea_que_falla, '57P01')
+        # Otra tarea periódica que cae a la vez empieza su propia cuenta
+        with override_settings(CELERY_BEAT_SCHEDULE={**PERIODICA, 'latido': {'task': 'core.latido'}}), \
+                patch('django.db.connection.ensure_connection', side_effect=lambda: tarea_que_falla.run('57P03')):
+            from core.celery import latido
+            self.assertEqual(self._ejecutar(latido), [])
+
+    @override_settings(CELERY_BEAT_SCHEDULE={})
+    def test_una_tarea_a_demanda_sin_conexion_avisa(self):
+        # Un PDF o un webhook que se pierde del todo tiene que verse aunque fuera por la BD
+        self.assertEqual(len(self._ejecutar(tarea_que_falla, '57P03')), 1)
+
+    def test_el_latido_sin_base_de_datos_no_avisa(self):
+        # Con el calendario real de settings: core.latido es la que cae cada 2 minutos
+        from core.celery import latido
+
+        def sin_bd():
+            tarea_que_falla.run('57P03')
+
+        with patch('django.db.connection.ensure_connection', side_effect=sin_bd):
+            self.assertEqual(self._ejecutar(latido), [])
+
+    def test_si_el_filtro_falla_el_evento_sale_igual(self):
+        with override_settings(CELERY_BEAT_SCHEDULE=PERIODICA), \
+                patch('core.observabilidad._es_caida_de_conexion', side_effect=RuntimeError('roto')):
+            self.assertEqual(len(self._ejecutar(tarea_que_falla, '57P03')), 1)
+
+    def test_solo_se_filtran_eventos_de_tareas(self):
+        # Un evento de la web con el mismo nombre (imposible hoy: allí es la ruta) no se toca
+        from core.observabilidad import _sin_caidas_de_bd_en_tareas_periodicas
+        with self.assertRaises(OperationalErrorDjango) as fallo:
+            tarea_que_falla.run('57P03')
+        exc = fallo.exception
+        pista = {'exc_info': (type(exc), exc, exc.__traceback__)}
+        for origen, filtrado in (('task', True), ('route', False), (None, False)):
+            with self.subTest(origen=origen):
+                evento = {'transaction': 'core.latido', 'transaction_info': {'source': origen}}
+                self.assertEqual(_sin_caidas_de_bd_en_tareas_periodicas(evento, pista) is None, filtrado)
