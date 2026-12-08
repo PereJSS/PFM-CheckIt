@@ -297,6 +297,17 @@ SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_AGE = config('SESSION_COOKIE_AGE', default=5 * 24 * 3600, cast=int)
 
+# HTTPS detrás del proxy de Render, que pone X-Forwarded-Proto (y redirige HTTP a HTTPS).
+# Sin esto request.is_secure() es False y SecurityMiddleware no envía HSTS. Solo fuera de
+# desarrollo: en local, sin proxy, cualquiera podría mandar la cabecera.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# HSTS en la API (el frontend lo pone en vercel.json). Sin preload: el dominio es de Render.
+# Los navegadores lo recuerdan el tiempo indicado: para retirarlo, SECURE_HSTS_SECONDS=0
+# (la cabecera con max-age=0 lo borra en cada navegador que vuelva a entrar)
+SECURE_HSTS_SECONDS = 0 if DEBUG else config('SECURE_HSTS_SECONDS', default=31536000, cast=int)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+
 # Celery
 CELERY_BROKER_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = config('REDIS_URL', default='redis://localhost:6379/0')
