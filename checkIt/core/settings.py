@@ -71,6 +71,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Último: envuelve la vista (process_view). Admin: BorradoOcupado como aviso, no 500
+    'integraciones.middleware.BorradoOcupadoAdminMiddleware',
 ]
 
 ROOT_URLCONF = 'core.urls'

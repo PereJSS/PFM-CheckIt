@@ -121,8 +121,9 @@ _LOCK_NOT_AVAILABLE = '55P03'
 
 class BorradoOcupado(APIException):
     """Lanzada desde una señal: la API responde 503 con Retry-After (DRF lo pone con `wait`),
-    también en las cascadas desde otras vistas. El admin la muestra como un 500 y el shell
-    como excepción; en todos los casos no se borra nada. Solo pasa si un despacho se cuelga."""
+    también en las cascadas desde otras vistas. En el admin, un aviso y vuelta a la página
+    (integraciones/middleware.py); en el shell, la excepción. En todos los casos no se borra
+    nada. Solo pasa si un despacho se cuelga."""
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     default_detail = 'Se están enviando webhooks de este elemento. Vuelve a intentarlo en unos segundos.'
     default_code = 'borrado_ocupado'
