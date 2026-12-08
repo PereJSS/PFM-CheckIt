@@ -51,6 +51,20 @@ export function avisarFallo(mensaje, etiquetas = {}) {
   }
 }
 
+// Sin red (operarios en campo) los sobres que fallan se guardan en IndexedDB (base
+// "sentry-offline", aparte de la de la app) y se envían al volver la red o al abrir la app.
+// Solo los errores y avisos: las trazas (10 %) llenarían las 30 plazas y echarían a los
+// errores. Se guarda el evento ya limpio (beforeSend…): lo mismo que iría a Sentry. Los
+// errores internos del SDK se saltan beforeSend: sin su marca (ip_address null) no se guardan
+export function guardarSinRed(sobre) {
+  const elementos = Array.isArray(sobre) ? sobre[1] : undefined;
+  if (!Array.isArray(elementos)) return false;
+  return elementos.some(
+    (elemento) =>
+      Array.isArray(elemento) && elemento[0]?.type === "event" && elemento[1]?.user?.ip_address === null,
+  );
+}
+
 // Si Sentry no arranca (un DSN mal escrito, una opción que cambie con el SDK), la app sigue sin él
 export function iniciarSentry({ dsn, entorno = "production", version } = {}) {
   if (!dsn) return false;
@@ -91,6 +105,8 @@ function iniciar({ dsn, entorno, version }) {
       stackFrameVariables: false,
     },
     integrations: [Sentry.browserTracingIntegration()],
+    transport: Sentry.makeBrowserOfflineTransport(Sentry.makeFetchTransport),
+    transportOptions: { shouldStore: guardarSinRed, flushAtStartup: true, maxQueueSize: 30 },
     tracesSampleRate: 0.1,
     tracePropagationTargets: [],
     beforeSend: sinDatosPrivados,

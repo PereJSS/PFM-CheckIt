@@ -5,10 +5,21 @@ const sentry = vi.hoisted(() => ({
   browserTracingIntegration: vi.fn(() => ({ name: "BrowserTracing" })),
   reactErrorHandler: vi.fn((alAtrapar) => (error, info) => alAtrapar?.(error, info)),
   captureMessage: vi.fn(),
+  makeFetchTransport: vi.fn(),
+  transporteSinRed: vi.fn(),
+  makeBrowserOfflineTransport: vi.fn(),
 }));
+sentry.makeBrowserOfflineTransport.mockImplementation(() => sentry.transporteSinRed);
 vi.mock("@sentry/react", () => sentry);
 
-import { avisarFallo, iniciarSentry, manejadoresDeErrores, sinDatosPrivados, spanSinDatos } from "../observabilidad.js";
+import {
+  avisarFallo,
+  guardarSinRed,
+  iniciarSentry,
+  manejadoresDeErrores,
+  sinDatosPrivados,
+  spanSinDatos,
+} from "../observabilidad.js";
 
 const DSN = "https://clave@o1.ingest.de.sentry.io/1";
 
@@ -55,6 +66,14 @@ describe("iniciarSentry", () => {
     expect(opciones.beforeSendSpan).toBe(spanSinDatos);
     expect(opciones).not.toHaveProperty("beforeSendTransaction");
     expect(opciones.beforeBreadcrumb).toBeTypeOf("function");
+  });
+
+  it("sin red guarda los errores en el móvil y los envía al volver o al abrir la app", () => {
+    iniciarSentry({ dsn: DSN });
+    const opciones = sentry.init.mock.calls[0][0];
+    expect(sentry.makeBrowserOfflineTransport).toHaveBeenCalledWith(sentry.makeFetchTransport);
+    expect(opciones.transport).toBe(sentry.transporteSinRed);
+    expect(opciones.transportOptions).toEqual({ shouldStore: guardarSinRed, flushAtStartup: true, maxQueueSize: 30 });
   });
 
   it("si Sentry falla al iniciar, la app sigue", () => {
@@ -178,5 +197,35 @@ describe("avisarFallo", () => {
     const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(() => avisarFallo("Worker de fotos: falló")).not.toThrow();
     aviso.mockRestore();
+  });
+});
+
+describe("guardarSinRed", () => {
+  // Como los arma el SDK, con el evento ya pasado por beforeSend
+  const limpio = () => sinDatosPrivados({ message: "Fallo del worker de fotos", level: "warning" });
+  const sobre = (...tipos) => [{ event_id: "x", sent_at: "2026-12-07T12:00:00Z" }, tipos.map((type) => [{ type }, limpio()])];
+
+  it("guarda los errores y los avisos", () => {
+    expect(guardarSinRed(sobre("event"))).toBe(true);
+    expect(guardarSinRed(sobre("event", "attachment"))).toBe(true);
+    expect(guardarSinRed(sobre("transaction", "event"))).toBe(true);
+  });
+
+  it("no guarda un evento que no pasó por beforeSend (errores internos del SDK)", () => {
+    const sinLimpiar = [{ event_id: "x" }, [[{ type: "event" }, { message: "x", user: { ip_address: "203.0.113.7" } }]]];
+    expect(guardarSinRed(sinLimpiar)).toBe(false);
+    expect(guardarSinRed([{ event_id: "x" }, [[{ type: "event" }, { message: "x" }]]])).toBe(false);
+  });
+
+  it("no guarda las trazas ni las sesiones: llenarían las 30 plazas y echarían a los errores", () => {
+    expect(guardarSinRed(sobre("transaction"))).toBe(false);
+    expect(guardarSinRed(sobre("span"))).toBe(false);
+    expect(guardarSinRed(sobre("session"))).toBe(false);
+  });
+
+  it("con un sobre raro no guarda ni lanza", () => {
+    for (const raro of [undefined, null, [], [{}], [{}, "x"], [{}, []], [{}, [null]], [{}, [[null]]]]) {
+      expect(guardarSinRed(raro)).toBe(false);
+    }
   });
 });
