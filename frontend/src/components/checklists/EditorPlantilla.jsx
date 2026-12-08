@@ -121,7 +121,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
             maxLength={100}
             required
             onChange={(e) => setNombre(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            className="w-full px-3 py-2 rounded-lg border border-slate-500 text-sm"
           />
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-700 self-end">
@@ -138,7 +138,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
           value={descripcion}
           maxLength={1000}
           onChange={(e) => setDescripcion(e.target.value)}
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm resize-none h-16"
+          className="w-full px-3 py-2 rounded-lg border border-slate-500 text-sm resize-none h-16"
         />
       </div>
 
@@ -155,7 +155,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
                 maxLength={60}
                 required
                 onChange={(ev) => cambiarEstancia(i, () => ({ nombre: ev.target.value }))}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm font-semibold"
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-500 text-sm font-semibold"
               />
               <button type="button" className={BOTON_MINI} disabled={i === 0}
                 aria-label={`Subir estancia ${nombreEstancia}`} onClick={() => setEstancias((l) => mover(l, i, -1))}>↑</button>
@@ -181,7 +181,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
                       maxLength={200}
                       required
                       onChange={(ev) => cambiarPunto(i, j, { texto: ev.target.value })}
-                      className="flex-1 min-w-40 px-3 py-1.5 rounded-lg border border-slate-300 text-sm"
+                      className="flex-1 min-w-40 px-3 py-1.5 rounded-lg border border-slate-500 text-sm"
                     />
                     <label className="flex items-center gap-2 min-h-9 text-xs text-slate-700">
                       <input

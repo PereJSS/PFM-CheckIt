@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import { horaDeArchivo } from "../utils/hora";
 import { procesarFoto } from "../services/procesarFoto";
 import { useFotosLocales } from "../hooks/useFotosLocales";
@@ -463,6 +463,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   const guardadas = useRef(0);
   // Tras terminar un daño, el foco vuelve al selector de estancia (el botón desaparece)
   const selectorEstancia = useRef(null);
+  const idEstancia = useId();
   const enfocarEstancia = useRef(false);
   useEffect(() => {
     if (step === 1 && enfocarEstancia.current) {
@@ -856,15 +857,15 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
           {step === 1 && (
             <div className="flex flex-col gap-5">
               <div>
-                <label htmlFor="estancia-libre" className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
+                <label htmlFor={idEstancia} className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
                   Estancia a inspeccionar
                 </label>
                 <select
                   ref={selectorEstancia}
-                  id="estancia-libre"
+                  id={idEstancia}
                   value={estanciaElegida}
                   onChange={(e) => setRoom(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                 >
                   <option value="">Selecciona una estancia…</option>
                   {ROOMS.map((r) => (
@@ -908,7 +909,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                   aria-describedby="contador-descripcion"
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Ej: Arañazo profundo en la puerta del armario…"
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                 />
                 <p
                   id="contador-descripcion"

@@ -15,7 +15,7 @@ const FORM_EMPTY = {
 };
 
 const INPUT =
-  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600";
+  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600";
 const LABEL = "block text-xs font-medium text-slate-600 mb-1";
 
 const leerInvitacion = (hash) =>

@@ -264,7 +264,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                       type="checkbox"
                       checked={form.eventos.includes(ev.valor)}
                       onChange={() => toggleEvento(ev.valor)}
-                      className="rounded border-slate-300"
+                      className="rounded"
                     />
                     {ev.label}{" "}
                     <span className="font-mono text-xs text-slate-400">
