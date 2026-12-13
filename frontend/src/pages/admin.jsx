@@ -5,6 +5,14 @@ import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
 
+// Texto para un rechazo de la API: el motivo si es un 4xx; si no (5xx, sin red), genérico
+const errorDeAccion = (prefijo, err) => {
+  const status = err?.response?.status;
+  return status && status < 500
+    ? `${prefijo}: ${motivoDelRechazo(err, "la acción")}`
+    : `${prefijo}. Inténtalo de nuevo.`;
+};
+
 // Catálogo de estilos/etiquetas para pintar el estado de cada inspección en tabla.
 const ESTADO = {
   COMPLETADA: {
@@ -117,6 +125,9 @@ export default function AdminPage() {
     [],
   );
   const [error, setError] = useState(null);
+  // Avisos de Propiedades y Operarios, aparte del de inspecciones (que decide su estado vacío)
+  const [avisoProp, setAvisoProp] = useState(null);
+  const [avisoOp, setAvisoOp] = useState(null);
   const [downloading, setDownloading] = useState(null);
   // Una descarga a la vez (el state llega tarde para frenar un doble clic) y su
   // AbortController, que corta la espera del PDF si se sale del panel
@@ -140,16 +151,41 @@ export default function AdminPage() {
   const [opErrors, setOpErrors] = useState({});
   const [opSaving, setOpSaving] = useState(false);
 
+  // Recargas de las listas. Siempre capturan el fallo: con la sesión caducada (401) el
+  // interceptor ya lleva a /login, y un rechazo suelto acabaría en Sentry como error.
+  const cargarPropiedades = useCallback(
+    () =>
+      api
+        .get("/propiedades/")
+        .then((res) => {
+          setPropiedades(res.data);
+          setAvisoProp(null);
+        })
+        .catch(() => setAvisoProp("No se pudieron cargar las propiedades.")),
+    [],
+  );
+  const cargarOperarios = useCallback(
+    () =>
+      api
+        .get("/usuarios/operarios/")
+        .then((res) => {
+          setOperarios(res.data);
+          setAvisoOp(null);
+        })
+        .catch(() => setAvisoOp("No se pudieron cargar los operarios.")),
+    [],
+  );
+
   // Carga inicial de todas las entidades necesarias para el dashboard.
   const loadAll = useCallback(() => {
     api
       .get("/inspecciones/")
       .then((res) => setInspections(res.data))
       .catch(() => setError("No se pudieron cargar las inspecciones."));
-    api.get("/propiedades/").then((res) => setPropiedades(res.data));
-    api.get("/usuarios/operarios/").then((res) => setOperarios(res.data));
+    cargarPropiedades();
+    cargarOperarios();
     cargarPlantillas();
-  }, [cargarPlantillas]);
+  }, [cargarPlantillas, cargarPropiedades, cargarOperarios]);
 
   const cargarInspecciones = () =>
     api
@@ -362,7 +398,7 @@ export default function AdminPage() {
       setShowPropForm(false);
       setPropForm(PROP_EMPTY);
       setEditingProp(null);
-      api.get("/propiedades/").then((res) => setPropiedades(res.data));
+      cargarPropiedades();
     } catch (err) {
       const data = err.response?.data;
       setPropErrors(
@@ -378,8 +414,14 @@ export default function AdminPage() {
   // Elimina propiedad tras confirmación y recarga el listado.
   const handleDeleteProp = async (id) => {
     if (!window.confirm("¿Eliminar esta propiedad?")) return;
-    await api.delete(`/propiedades/${id}/`);
-    api.get("/propiedades/").then((res) => setPropiedades(res.data));
+    setAvisoProp(null);
+    try {
+      await api.delete(`/propiedades/${id}/`);
+    } catch (err) {
+      setAvisoProp(errorDeAccion("No se pudo eliminar la propiedad", err));
+      return;
+    }
+    cargarPropiedades();
   };
 
   // ── Handlers operarios ────────────────────────────────────────────────────
@@ -392,7 +434,7 @@ export default function AdminPage() {
       await api.post("/usuarios/operarios/", opForm);
       setShowOpForm(false);
       setOpForm(OP_EMPTY);
-      api.get("/usuarios/operarios/").then((res) => setOperarios(res.data));
+      cargarOperarios();
     } catch (err) {
       setOpErrors(
         err.response?.data || {
@@ -412,8 +454,14 @@ export default function AdminPage() {
       )
     )
       return;
-    await api.delete(`/usuarios/operarios/${id}/`);
-    api.get("/usuarios/operarios/").then((res) => setOperarios(res.data));
+    setAvisoOp(null);
+    try {
+      await api.delete(`/usuarios/operarios/${id}/`);
+    } catch (err) {
+      setAvisoOp(errorDeAccion("No se pudo dar de baja al operario", err));
+      return;
+    }
+    cargarOperarios();
   };
 
   // Render helper para errores por campo en formularios.
@@ -871,6 +919,12 @@ export default function AdminPage() {
               </form>
             )}
 
+            {avisoProp && (
+              <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                {avisoProp}
+              </div>
+            )}
+
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
               {propiedades.length === 0 ? (
                 <p className="px-5 py-10 text-center text-slate-500 text-sm">
@@ -1062,6 +1116,12 @@ export default function AdminPage() {
                   </button>
                 </div>
               </form>
+            )}
+
+            {avisoOp && (
+              <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                {avisoOp}
+              </div>
             )}
 
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
