@@ -71,9 +71,9 @@ describe("Admin: peticiones fallidas", () => {
     const user = userEvent.setup();
 
     render(<Admin />);
-    await user.click(screen.getByRole("button", { name: "Propiedades" }));
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
     expect(await screen.findByText("No se pudieron cargar las propiedades.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Operarios" }));
+    await user.click(screen.getByRole("tab", { name: "Operarios" }));
     expect(await screen.findByText("No se pudieron cargar los operarios.")).toBeTruthy();
   });
 
@@ -92,7 +92,7 @@ describe("Admin: peticiones fallidas", () => {
     const user = userEvent.setup();
 
     render(<Admin />);
-    await user.click(screen.getByRole("button", { name: "Propiedades" }));
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
     await user.click(await screen.findByRole("button", { name: "Eliminar" }));
 
     expect(await screen.findByText(/No se pudo eliminar la propiedad/)).toBeTruthy();
@@ -104,7 +104,7 @@ describe("Admin: peticiones fallidas", () => {
     const user = userEvent.setup();
 
     render(<Admin />);
-    await user.click(screen.getByRole("button", { name: "Operarios" }));
+    await user.click(screen.getByRole("tab", { name: "Operarios" }));
     await user.click(await screen.findByRole("button", { name: "Dar de baja" }));
 
     expect(await screen.findByText(/No se pudo dar de baja al operario/)).toBeTruthy();
@@ -120,7 +120,7 @@ describe("Admin: peticiones fallidas", () => {
     const user = userEvent.setup();
 
     render(<Admin />);
-    await user.click(screen.getByRole("button", { name: "Propiedades" }));
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
     await user.click(await screen.findByRole("button", { name: "Eliminar" }));
 
     expect(await screen.findByText("No se pudieron cargar las propiedades.")).toBeTruthy();
@@ -132,7 +132,7 @@ describe("Admin: peticiones fallidas", () => {
     const user = userEvent.setup();
 
     render(<Admin />);
-    await user.click(screen.getByRole("button", { name: "Propiedades" }));
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
     await user.click(await screen.findByRole("button", { name: "Eliminar" }));
     expect(await screen.findByText("No se pudo eliminar la propiedad. Inténtalo de nuevo.")).toBeTruthy();
 

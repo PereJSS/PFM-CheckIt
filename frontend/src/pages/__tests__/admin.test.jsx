@@ -63,7 +63,7 @@ describe("AdminPage: checklists", () => {
 
   it("la propiedad elige plantilla o usa la por defecto", async () => {
     render(<AdminPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Propiedades" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Propiedades" }));
     expect(await screen.findByText(/Vivienda \(por defecto\)/)).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "+ Nueva propiedad" }));
@@ -78,7 +78,7 @@ describe("AdminPage: checklists", () => {
 
   it("sin elegir, manda null para usar la por defecto", async () => {
     render(<AdminPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Propiedades" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Propiedades" }));
     await userEvent.click(await screen.findByRole("button", { name: "+ Nueva propiedad" }));
     fireEvent.change(screen.getByPlaceholderText("Piso Calle Mayor 3"), { target: { value: "Ático" } });
     fireEvent.change(screen.getByPlaceholderText("Calle Mayor 3, 2ºA, 28001 Madrid"), { target: { value: "C2" } });
@@ -88,8 +88,10 @@ describe("AdminPage: checklists", () => {
 
   it("la pestaña Checklists muestra las plantillas", async () => {
     render(<AdminPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Checklists" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
     expect(await screen.findByText("Coche")).toBeTruthy();
+    // Como los demás módulos, empieza con su h1 (navegación por encabezados)
+    expect(screen.getByRole("heading", { level: 1, name: "Checklists" })).toBeTruthy();
   });
 });
 
@@ -99,7 +101,7 @@ describe("AdminPage: plantillas que no cargan", () => {
       url === "/plantillas-checklist/" ? Promise.reject(new Error("x")) : Promise.resolve({ data: RUTAS[url] ?? [] }),
     );
     render(<AdminPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Propiedades" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Propiedades" }));
     await userEvent.click(await screen.findByRole("button", { name: "+ Nueva propiedad" }));
     expect(await screen.findByText(/No se pudieron cargar las plantillas/)).toBeTruthy();
     expect(screen.getByLabelText("Plantilla de checklist").disabled).toBe(true);
@@ -118,9 +120,126 @@ describe("AdminPage: título de la pestaña", () => {
   it("nombra la pestaña abierta del panel y cambia con ella", async () => {
     render(<AdminPage />);
     await waitFor(() => expect(document.title).toBe("Inspecciones · CheckIt"));
-    await userEvent.click(screen.getByRole("button", { name: "Propiedades" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Propiedades" }));
     expect(document.title).toBe("Propiedades · CheckIt");
-    await userEvent.click(screen.getByRole("button", { name: "Integraciones" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Integraciones" }));
     expect(document.title).toBe("Integraciones · CheckIt");
+  });
+});
+
+describe("AdminPage: pestañas del panel (patrón ARIA)", () => {
+  const pestana = (nombre) => screen.getByRole("tab", { name: nombre });
+  const nombres = ["Inspecciones", "Propiedades", "Operarios", "Checklists", "Integraciones"];
+
+  it("la barra es una lista de pestañas con nombre y solo la activa está seleccionada y en el orden del Tab", async () => {
+    render(<AdminPage />);
+    const lista = screen.getByRole("tablist", { name: "Módulos del panel" });
+    expect(within(lista).getAllByRole("tab").map((t) => t.textContent)).toEqual(nombres);
+    for (const n of nombres) {
+      const activa = n === "Inspecciones";
+      expect(pestana(n).getAttribute("aria-selected")).toBe(String(activa));
+      expect(pestana(n).tabIndex).toBe(activa ? 0 : -1);
+    }
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+  });
+
+  it("el contenido es un panel nombrado por la pestaña activa, al que apuntan todas", async () => {
+    render(<AdminPage />);
+    const panel = screen.getByRole("tabpanel");
+    expect(panel.getAttribute("aria-labelledby")).toBe(pestana("Inspecciones").id);
+    for (const n of nombres) expect(pestana(n).getAttribute("aria-controls")).toBe(panel.id);
+
+    await userEvent.click(pestana("Operarios"));
+    expect(screen.getByRole("tabpanel", { name: "Operarios" })).toBe(panel);
+    expect(pestana("Operarios").getAttribute("aria-selected")).toBe("true");
+    expect(pestana("Operarios").tabIndex).toBe(0);
+    expect(pestana("Inspecciones").tabIndex).toBe(-1);
+  });
+
+  it("las flechas mueven el foco a la pestaña vecina, con vuelta, sin abrirla", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(pestana("Propiedades"));
+    expect(pestana("Propiedades").tabIndex).toBe(0);
+    expect(pestana("Inspecciones").tabIndex).toBe(-1);
+    // Activación manual: abrir un módulo desmonta el anterior (p. ej. un borrador de plantilla)
+    expect(pestana("Inspecciones").getAttribute("aria-selected")).toBe("true");
+    expect(document.title).toBe("Inspecciones · CheckIt");
+
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(document.activeElement).toBe(pestana("Integraciones"));
+
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(pestana("Inspecciones"));
+  });
+
+  it("Intro o Espacio abren la pestaña enfocada", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+
+    await userEvent.keyboard("{ArrowRight}{Enter}");
+    expect(pestana("Propiedades").getAttribute("aria-selected")).toBe("true");
+    expect(document.title).toBe("Propiedades · CheckIt");
+
+    await userEvent.keyboard("{ArrowRight}[Space]");
+    expect(pestana("Operarios").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Inicio y Fin llevan el foco a la primera y a la última", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+
+    await userEvent.keyboard("{End}");
+    expect(document.activeElement).toBe(pestana("Integraciones"));
+
+    await userEvent.keyboard("{Home}");
+    expect(document.activeElement).toBe(pestana("Inspecciones"));
+    expect(pestana("Inspecciones").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("tras mover el foco con las flechas, un clic en otra pestaña la deja como la del Tab", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await userEvent.click(pestana("Propiedades"));
+
+    expect(pestana("Propiedades").getAttribute("aria-selected")).toBe("true");
+    expect(pestana("Propiedades").tabIndex).toBe(0);
+    expect(pestana("Operarios").tabIndex).toBe(-1);
+  });
+
+  it("al salir de la barra sin abrir otra, Tab vuelve a entrar por la pestaña activa", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await userEvent.tab();
+
+    expect(pestana("Inspecciones").tabIndex).toBe(0);
+    expect(pestana("Operarios").tabIndex).toBe(-1);
+  });
+
+  it("con Alt, Ctrl, Meta o Mayús no cambia de pestaña: son atajos del navegador (Alt+← = atrás)", async () => {
+    render(<AdminPage />);
+    pestana("Propiedades").focus();
+    await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}{Control>}{End}{/Control}{Meta>}{ArrowLeft}{/Meta}{Shift>}{Home}{/Shift}");
+    expect(document.activeElement).toBe(pestana("Propiedades"));
+  });
+
+  it("Tab desde la pestaña activa salta al contenido, no a la pestaña vecina", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+    await userEvent.tab();
+    // El panel se puede enfocar: un módulo cargando o sin nada enfocable sigue siendo alcanzable
+    expect(document.activeElement).toBe(screen.getByRole("tabpanel"));
+  });
+
+  it("otras teclas no cambian de pestaña", async () => {
+    render(<AdminPage />);
+    pestana("Inspecciones").focus();
+    await userEvent.keyboard("{ArrowDown}a");
+    expect(pestana("Inspecciones").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(pestana("Inspecciones"));
   });
 });
