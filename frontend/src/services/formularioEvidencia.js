@@ -5,6 +5,28 @@
 // Mismo tope que DESCRIPCION_MAX en el backend (inspecciones/models.py)
 export const DESCRIPCION_MAX = 1000;
 
+// Lo que rechaza motivo_descripcion_no_valida (inspecciones/models.py): control,
+// formato (dirección del texto, ancho cero…), sustitutos sueltos y separadores de
+// línea, salvo los saltos y el tabulador, y ZWNJ/ZWJ (emojis compuestos)
+const PROHIBIDO = /(?![\n\r\t\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+const PROHIBIDOS = new RegExp(PROHIBIDO.source, "gu");
+
+// Por qué el servidor rechazaría la descripción, o null. Cuenta como él: NFC, saltos
+// \r\n como uno y sin espacios en los extremos
+export const motivoDescripcionNoValida = (texto) => {
+  if (PROHIBIDO.test(texto)) {
+    return "La descripción no puede contener caracteres invisibles, de control ni de dirección del texto.";
+  }
+  const normalizado = texto.normalize("NFC").replace(/\r\n?/g, "\n").trim();
+  if ([...normalizado].length > DESCRIPCION_MAX) {
+    return `La descripción no puede tener más de ${DESCRIPCION_MAX} caracteres.`;
+  }
+  return null;
+};
+
+// Quita lo que el servidor rechazaría: el operario no puede ver ni borrar esos caracteres
+export const limpiarDescripcion = (texto) => (texto ?? "").replace(PROHIBIDOS, "");
+
 export const formularioEvidencia = ({
   file,
   room,

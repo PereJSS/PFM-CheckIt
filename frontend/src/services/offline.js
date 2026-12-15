@@ -121,13 +121,15 @@ async function marcarRechazada(id, motivo) {
   return true;
 }
 
-// El operario pide volver a intentarlo (p. ej. tras un 403 que ya se arregló)
-export async function reintentarEvidencia(id) {
+// El operario pide volver a intentarlo (p. ej. tras un 403 que ya se arregló), o la
+// reenvía con la descripción corregida si el servidor la rechazó por ella
+export async function reintentarEvidencia(id, { description } = {}) {
   const db = await initDB();
   const actual = await db.get("evidences", id);
   if (!actual) return;
   // eslint-disable-next-line no-unused-vars
   const { rechazada, motivo, ...pendiente } = actual;
+  if (description !== undefined) pendiente.description = description;
   await db.put("evidences", pendiente);
   avisarCola({ id, estado: "pendiente" });
 }

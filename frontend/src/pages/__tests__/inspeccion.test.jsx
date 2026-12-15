@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -207,5 +207,94 @@ describe("InspectionPage: sincronizar al volver a la app (#15)", () => {
     unmount();
     cambiarVisibilidad("visible");
     expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("InspectionPage: corregir la descripción de una foto rechazada", () => {
+  const porDescripcion = {
+    ...rechazada,
+    description: "Grieta\u200b en la pared",
+    motivo: "descripcion no puede contener caracteres de control, invisibles ni de dirección del texto.",
+  };
+  const abrir = async (foto = porDescripcion) => {
+    offline.getRejectedEvidences.mockResolvedValue([foto]);
+    render(<InspectionPage />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Corregir la descripción de la foto 1 de 1 \(Cocina\)/ }),
+    );
+    return screen.getByRole("textbox", { name: /Descripción de la foto 1 de 1 \(Cocina\)/ });
+  };
+
+  it("abre el campo con la descripción sin caracteres invisibles, con el foco y avisando", async () => {
+    const campo = await abrir();
+    expect(campo.value).toBe("Grieta en la pared");
+    expect(document.activeElement).toBe(campo);
+    expect(campo.getAttribute("maxLength")).toBe("1000");
+    expect(screen.getByText(/Se han quitado caracteres invisibles/)).toBeTruthy();
+    expect(screen.getByText("18/1000 caracteres")).toBeTruthy();
+  });
+
+  it("sin nada que limpiar no avisa", async () => {
+    await abrir({ ...porDescripcion, description: "Limpia" });
+    expect(screen.queryByText(/Se han quitado caracteres invisibles/)).toBeNull();
+  });
+
+  it("guardar y reenviar la devuelve a la cola con la descripción nueva y sincroniza", async () => {
+    const campo = await abrir();
+    await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(1));
+    await userEvent.clear(campo);
+    await userEvent.type(campo, "Grieta corregida");
+
+    offline.getRejectedEvidences.mockResolvedValue([]);
+    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+
+    expect(offline.reintentarEvidencia).toHaveBeenCalledWith(3, { description: "Grieta corregida" });
+    await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  });
+
+  it("lo invisible pegado al editar también se quita antes de guardar", async () => {
+    const campo = await abrir();
+    fireEvent.change(campo, { target: { value: "Pegado\u202e raro\u0000" } });
+    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+    expect(offline.reintentarEvidencia).toHaveBeenCalledWith(3, { description: "Pegado raro" });
+  });
+
+  it("si es demasiado larga, lo dice en el campo y no la reenvía", async () => {
+    const campo = await abrir({ ...porDescripcion, description: "x".repeat(1001) });
+    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+
+    expect(offline.reintentarEvidencia).not.toHaveBeenCalled();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(/no puede tener más de 1000 caracteres/);
+    expect(campo.getAttribute("aria-describedby")).toContain(error.id);
+    expect(document.activeElement).toBe(campo);
+  });
+
+  it("cancelar la cierra sin tocar nada y devuelve el foco al botón", async () => {
+    await abrir();
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(offline.reintentarEvidencia).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Corregir la descripción de la foto 1 de 1/ }),
+    );
+  });
+
+  it("si no se puede guardar en el móvil, lo dice y deja el campo abierto", async () => {
+    offline.reintentarEvidencia.mockRejectedValue(new Error("IndexedDB cerrada"));
+    await abrir();
+    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+
+    expect(await screen.findByText(/No se pudo reenviar la foto/)).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /Descripción de la foto/ })).toBeTruthy();
+  });
+
+  it("una foto de un punto del checklist no tiene descripción que corregir", async () => {
+    offline.getRejectedEvidences.mockResolvedValue([{ ...porDescripcion, punto: 7 }]);
+    render(<InspectionPage />);
+    await screen.findByRole("button", { name: /Reintentar la foto 1 de 1/ });
+    expect(screen.queryByRole("button", { name: /Corregir la descripción/ })).toBeNull();
   });
 });

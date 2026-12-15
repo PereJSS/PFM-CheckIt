@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { formularioEvidencia } from "../formularioEvidencia";
+import {
+  DESCRIPCION_MAX,
+  formularioEvidencia,
+  limpiarDescripcion,
+  motivoDescripcionNoValida,
+} from "../formularioEvidencia";
 
 const foto = new File(["x"], "foto.jpg", { type: "image/jpeg" });
 
@@ -67,3 +72,58 @@ describe("formularioEvidencia con punto del checklist", () => {
   });
 });
 
+
+// Misma regla que motivo_descripcion_no_valida (inspecciones/models.py): sirve para
+// corregir en el móvil una foto rechazada antes de reenviarla
+describe("motivoDescripcionNoValida", () => {
+  it("acepta texto normal, vacío, saltos de línea, tabuladores y emojis compuestos", () => {
+    for (const ok of [
+      "",
+      "Grieta junto al fregadero",
+      "Línea 1\nLínea 2\r\nLínea 3\tfin",
+      "Familia 👨\u200d👩\u200d👧 y ZWNJ \u200c",
+      "x".repeat(DESCRIPCION_MAX),
+    ]) {
+      expect(motivoDescripcionNoValida(ok)).toBeNull();
+    }
+  });
+
+  it("rechaza control, formato invisible, dirección del texto, separadores y sustitutos sueltos", () => {
+    for (const trampa of [
+      "Grieta\u0000",
+      "a\u200bb",
+      "a\u202eb",
+      "a\u2066b",
+      "a\u2028b",
+      "a\u2029b",
+      "a\ufeffb",
+      "a\ud800b",
+    ]) {
+      expect(motivoDescripcionNoValida(trampa)).toMatch(/invisibles|control/);
+    }
+  });
+
+  it("rechaza más de 1000 caracteres, contados como el servidor (NFC, sin espacios en los extremos)", () => {
+    expect(motivoDescripcionNoValida("x".repeat(DESCRIPCION_MAX + 1))).toMatch(/1000/);
+    expect(motivoDescripcionNoValida(`  ${"x".repeat(DESCRIPCION_MAX)}  `)).toBeNull();
+    // «ñ» descompuesta (n + tilde combinable) cuenta como un carácter
+    expect(motivoDescripcionNoValida("n\u0303".repeat(DESCRIPCION_MAX))).toBeNull();
+  });
+});
+
+describe("limpiarDescripcion", () => {
+  it("quita lo que el servidor rechaza y deja lo permitido", () => {
+    expect(limpiarDescripcion("Gri\u200beta\u0000 \u202een\nla\tpared 👨\u200d👩")).toBe(
+      "Grieta en\nla\tpared 👨\u200d👩",
+    );
+  });
+
+  it("lo que deja siempre es válido en cuanto a caracteres", () => {
+    expect(motivoDescripcionNoValida(limpiarDescripcion("a\u2028\u2029\ufeff\ud800b"))).toBeNull();
+  });
+
+  it("sin descripción devuelve una cadena vacía", () => {
+    expect(limpiarDescripcion(undefined)).toBe("");
+    expect(limpiarDescripcion(null)).toBe("");
+  });
+});
