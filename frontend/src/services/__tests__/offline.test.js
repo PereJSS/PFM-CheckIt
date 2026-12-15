@@ -212,6 +212,24 @@ describe("reintentarEvidencia", () => {
     expect((await getAllPendingEvidences())[0].description).toBe("Original");
   });
 
+  it("no toca una foto de otro usuario guardada en el mismo móvil", async () => {
+    const ajena = { id: 1, inspectionId: 1, usuarioId: 9, rechazada: true, motivo: "x", description: "Suya" };
+    almacen.set(1, ajena);
+
+    await reintentarEvidencia(1, { description: "Cambiada" });
+    await reintentarEvidencia(1);
+
+    expect(almacen.get(1)).toEqual(ajena);
+  });
+
+  it("no toca una foto que no está rechazada (p. ej. subiéndose)", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A", description: "Original" });
+
+    await reintentarEvidencia(1, { description: "Cambiada" });
+
+    expect(almacen.get(1).description).toBe("Original");
+  });
+
   it("si el operario la descartó, corregirla no la resucita", async () => {
     await reintentarEvidencia(99, { description: "x" });
     expect(almacen.size).toBe(0);

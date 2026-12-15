@@ -126,7 +126,9 @@ async function marcarRechazada(id, motivo) {
 export async function reintentarEvidencia(id, { description } = {}) {
   const db = await initDB();
   const actual = await db.get("evidences", id);
-  if (!actual) return;
+  // Solo una rechazada del usuario de la sesión: no se pisa una foto de otro operario
+  // del mismo móvil ni una que ya vuelve a estar en cola (p. ej. subiéndose)
+  if (!actual || actual.rechazada !== true || !esDelUsuario(actual, getUsuarioIdGuardado())) return;
   // eslint-disable-next-line no-unused-vars
   const { rechazada, motivo, ...pendiente } = actual;
   if (description !== undefined) pendiente.description = description;

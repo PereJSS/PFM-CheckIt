@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -216,26 +216,37 @@ describe("InspectionPage: corregir la descripción de una foto rechazada", () =>
     description: "Grieta\u200b en la pared",
     motivo: "descripcion no puede contener caracteres de control, invisibles ni de dirección del texto.",
   };
-  const abrir = async (foto = porDescripcion) => {
-    offline.getRejectedEvidences.mockResolvedValue([foto]);
-    render(<InspectionPage />);
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Corregir la descripción de la foto 1 de 1 \(Cocina\)/ }),
-    );
-    return screen.getByRole("textbox", { name: /Descripción de la foto 1 de 1 \(Cocina\)/ });
+  const otra = { ...porDescripcion, id: 4, room: "Baño", description: "Otra" };
+  const pendiente = () => {
+    let resolver;
+    const promesa = new Promise((r) => {
+      resolver = r;
+    });
+    return [promesa, resolver];
   };
+  const abrir = async (fotos = [porDescripcion], cual = /Corregir descripción de la foto 1 de \d \(Cocina\)/) => {
+    offline.getRejectedEvidences.mockResolvedValue(fotos);
+    render(<InspectionPage />);
+    await userEvent.click(await screen.findByRole("button", { name: cual }));
+    return screen.getByRole("textbox", { name: /Descripción de la foto 1 de \d \(Cocina\)/ });
+  };
+  const guardar = () => userEvent.click(screen.getByRole("button", { name: /^Guardar y reenviar la foto 1/ }));
 
   it("abre el campo con la descripción sin caracteres invisibles, con el foco y avisando", async () => {
     const campo = await abrir();
     expect(campo.value).toBe("Grieta en la pared");
     expect(document.activeElement).toBe(campo);
-    expect(campo.getAttribute("maxLength")).toBe("1000");
     expect(screen.getByText(/Se han quitado caracteres invisibles/)).toBeTruthy();
-    expect(screen.getByText("18/1000 caracteres")).toBeTruthy();
+    expect(screen.getByText("18 de 1000 caracteres")).toBeTruthy();
+  });
+
+  it("el contador cuenta como el servidor: un emoji es un carácter", async () => {
+    await abrir([{ ...porDescripcion, description: "👍" }]);
+    expect(screen.getByText("1 de 1000 caracteres")).toBeTruthy();
   });
 
   it("sin nada que limpiar no avisa", async () => {
-    await abrir({ ...porDescripcion, description: "Limpia" });
+    await abrir([{ ...porDescripcion, description: "Limpia" }]);
     expect(screen.queryByText(/Se han quitado caracteres invisibles/)).toBeNull();
   });
 
@@ -246,7 +257,7 @@ describe("InspectionPage: corregir la descripción de una foto rechazada", () =>
     await userEvent.type(campo, "Grieta corregida");
 
     offline.getRejectedEvidences.mockResolvedValue([]);
-    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+    await guardar();
 
     expect(offline.reintentarEvidencia).toHaveBeenCalledWith(3, { description: "Grieta corregida" });
     await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2));
@@ -256,45 +267,98 @@ describe("InspectionPage: corregir la descripción de una foto rechazada", () =>
   it("lo invisible pegado al editar también se quita antes de guardar", async () => {
     const campo = await abrir();
     fireEvent.change(campo, { target: { value: "Pegado\u202e raro\u0000" } });
-    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+    await guardar();
     expect(offline.reintentarEvidencia).toHaveBeenCalledWith(3, { description: "Pegado raro" });
   });
 
-  it("si es demasiado larga, lo dice en el campo y no la reenvía", async () => {
-    const campo = await abrir({ ...porDescripcion, description: "x".repeat(1001) });
-    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+  it("si es demasiado larga, lo dice antes que el contador y no la reenvía", async () => {
+    const campo = await abrir([{ ...porDescripcion, description: "x".repeat(1001) }]);
+    await guardar();
 
     expect(offline.reintentarEvidencia).not.toHaveBeenCalled();
     expect(campo.getAttribute("aria-invalid")).toBe("true");
     const error = screen.getByText(/no puede tener más de 1000 caracteres/);
-    expect(campo.getAttribute("aria-describedby")).toContain(error.id);
+    expect(campo.getAttribute("aria-describedby").split(" ")[0]).toBe(error.id);
     expect(document.activeElement).toBe(campo);
+  });
+
+  it("no se envía dos veces con un doble toque", async () => {
+    const [promesa, resolver] = pendiente();
+    offline.reintentarEvidencia.mockReturnValue(promesa);
+    await abrir();
+    await guardar();
+    expect(screen.getByRole("button", { name: /^Guardar y reenviar/ }).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: /^Guardar y reenviar/ }));
+    // Un envío que no pasa por el botón (p. ej. el teclado) tampoco repite
+    fireEvent.submit(screen.getByRole("textbox").closest("form"));
+    resolver();
+
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(offline.reintentarEvidencia).toHaveBeenCalledTimes(1);
+  });
+
+  it("al terminar de guardar una no cierra la de otra foto que se abrió mientras", async () => {
+    const [promesa, resolver] = pendiente();
+    offline.reintentarEvidencia.mockReturnValue(promesa);
+    await abrir([porDescripcion, otra]);
+    await guardar();
+    await userEvent.click(screen.getByRole("button", { name: /Corregir descripción de la foto 2 de 2 \(Baño\)/ }));
+
+    offline.getRejectedEvidences.mockResolvedValue([otra]);
+    resolver();
+
+    await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("textbox", { name: /Descripción de la foto 1 de 1 \(Baño\)/ }).value).toBe("Otra");
+  });
+
+  it("si la foto sale de la lista, la corrección se olvida y no reaparece al volver", async () => {
+    await abrir();
+    await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(1));
+    offline.getRejectedEvidences.mockResolvedValueOnce([]).mockResolvedValue([porDescripcion]);
+    offline.syncPendingEvidences.mockResolvedValue({
+      ...sinNada,
+      total: 1,
+      rejected: [{ id: 3, inspectionId: 5, room: "Cocina", motivo: porDescripcion.motivo }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /Reintentar la foto 1 de 1/ }));
+
+    await waitFor(() => expect(offline.getRejectedEvidences).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("button", { name: /Corregir descripción de la foto 1 de 1/ })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("cancelar la cierra sin tocar nada y devuelve el foco al botón", async () => {
     await abrir();
-    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Cancelar la corrección de la foto 1 de 1 \(Cocina\)/ }));
 
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(offline.reintentarEvidencia).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /Corregir la descripción de la foto 1 de 1/ }),
+      screen.getByRole("button", { name: /Corregir descripción de la foto 1 de 1/ }),
     );
   });
 
-  it("si no se puede guardar en el móvil, lo dice y deja el campo abierto", async () => {
-    offline.reintentarEvidencia.mockRejectedValue(new Error("IndexedDB cerrada"));
+  it("si no se puede guardar en el móvil, lo dice dentro del formulario y lo vuelve a decir al repetir", async () => {
+    offline.reintentarEvidencia.mockRejectedValueOnce(new Error("IndexedDB cerrada"));
     await abrir();
-    await userEvent.click(screen.getByRole("button", { name: "Guardar y reenviar" }));
+    await guardar();
 
-    expect(await screen.findByText(/No se pudo reenviar la foto/)).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: /Descripción de la foto/ })).toBeTruthy();
+    const formulario = screen.getByRole("textbox").closest("form");
+    const aviso = within(formulario).getByRole("alert");
+    await waitFor(() => expect(aviso.textContent).toMatch(/No se pudo reenviar la foto/));
+
+    // El segundo intento vacía el aviso: si vuelve a fallar, cambia y se anuncia otra vez
+    const [promesa] = pendiente();
+    offline.reintentarEvidencia.mockReturnValue(promesa);
+    await guardar();
+    expect(aviso.textContent).toBe("");
+    expect(screen.getByRole("textbox")).toBeTruthy();
   });
 
   it("una foto de un punto del checklist no tiene descripción que corregir", async () => {
     offline.getRejectedEvidences.mockResolvedValue([{ ...porDescripcion, punto: 7 }]);
     render(<InspectionPage />);
     await screen.findByRole("button", { name: /Reintentar la foto 1 de 1/ });
-    expect(screen.queryByRole("button", { name: /Corregir la descripción/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Corregir descripción/ })).toBeNull();
   });
 });
