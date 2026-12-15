@@ -11,7 +11,13 @@ import {
   EVENTO_BD_BLOQUEADA,
 } from "../services/offline";
 import { marcarPunto } from "../services/checklists";
-import { formularioEvidencia, plazoSubida } from "../services/formularioEvidencia";
+import {
+  DESCRIPCION_MAX,
+  formularioEvidencia,
+  limpiarDescripcion,
+  motivoDescripcionNoValida,
+  plazoSubida,
+} from "../services/formularioEvidencia";
 import { horaDeArchivo } from "../utils/hora";
 
 // Diccionarios para mostrar estado con etiqueta legible y estilo visual consistente.
@@ -66,6 +72,9 @@ export default function InspectionPage() {
   const [recargas, setRecargas] = useState(0);
   // Fotos guardadas en el móvil que el servidor rechazó (no se reintentan solas)
   const [rechazadas, setRechazadas] = useState([]);
+  // Corregir la descripción de una rechazada (p. ej. por caracteres invisibles) y
+  // reenviarla. Solo una a la vez: { id, texto, limpiada, error, fallo, enviando }
+  const [corrigiendo, setCorrigiendo] = useState(null);
   // Fallos al leer o escribir las fotos guardadas en el móvil (IndexedDB)
   const [avisoLocal, setAvisoLocal] = useState(null);
   const montada = useRef(false);
@@ -80,6 +89,9 @@ export default function InspectionPage() {
       .then((lista) => {
         if (montada.current && lectura === ultimaLectura.current) {
           setRechazadas(lista);
+          // Si la que se corregía ya no está (descartada, reenviada…), se olvida: si
+          // vuelve a la lista no debe reabrirse con el texto de entonces
+          setCorrigiendo((c) => (c && lista.some((r) => r.id === c.id) ? c : null));
         }
       })
       .catch((e) => {
@@ -200,6 +212,67 @@ export default function InspectionPage() {
     sincronizar();
   };
 
+  const campoCorreccion = useRef(null);
+  const botonesCorregir = useRef(new Map());
+
+  const empezarCorreccion = (r) => {
+    const original = r.description ?? "";
+    const texto = limpiarDescripcion(original);
+    setCorrigiendo({ id: r.id, texto, limpiada: texto !== original, error: null, fallo: null, enviando: false });
+  };
+
+  // Al cancelar, el campo desaparece: el foco vuelve al botón que lo abrió (tras pintarlo)
+  const focoAlBoton = useRef(null);
+  const cancelarCorreccion = () => {
+    focoAlBoton.current = corrigiendo?.id;
+    setCorrigiendo(null);
+  };
+
+  // Solo cambia la corrección de esa foto: el operario pudo abrir otra mientras se guardaba
+  const actualizarCorreccion = (id, cambios) =>
+    setCorrigiendo((c) => (c?.id === id ? (cambios && { ...c, ...cambios }) : c));
+
+  const guardarCorreccion = async (e) => {
+    e.preventDefault();
+    if (!corrigiendo || corrigiendo.enviando) return;
+    const { id } = corrigiendo;
+    // Lo invisible pegado al editar tampoco lo puede ver ni borrar el operario
+    const texto = limpiarDescripcion(corrigiendo.texto);
+    const error = motivoDescripcionNoValida(texto);
+    if (error) {
+      actualizarCorreccion(id, { error });
+      campoCorreccion.current?.focus();
+      return;
+    }
+    // El fallo se vacía en cada intento: si se repite, cambia y se vuelve a anunciar
+    actualizarCorreccion(id, { enviando: true, fallo: null });
+    try {
+      await reintentarEvidencia(id, { description: texto });
+    } catch (err) {
+      console.error("No se pudo guardar la descripción corregida", err);
+      actualizarCorreccion(id, {
+        enviando: false,
+        fallo: "No se pudo reenviar la foto: no se pudo guardar en este móvil. Inténtalo de nuevo.",
+      });
+      return;
+    }
+    actualizarCorreccion(id, null);
+    await cargarRechazadas();
+    tituloRechazadas.current?.focus();
+    sincronizar();
+  };
+
+  // Al abrir el campo, el foco va a él; al cancelar, al botón «Corregir descripción»
+  const idCorrigiendo = corrigiendo?.id;
+  useEffect(() => {
+    if (idCorrigiendo !== undefined) {
+      campoCorreccion.current?.focus();
+    } else if (focoAlBoton.current != null) {
+      botonesCorregir.current.get(focoAlBoton.current)?.focus();
+      focoAlBoton.current = null;
+    }
+  }, [idCorrigiendo]);
+
   useEffect(() => {
     montada.current = true;
     // Hidratación inicial de datos al entrar en la página.
@@ -293,30 +366,115 @@ export default function InspectionPage() {
             <ul className="mt-2 flex flex-col gap-2">
               {rechazadas.map((r, i) => {
                 const cual = `la foto ${i + 1} de ${rechazadas.length} (${r.room || "sin estancia"})`;
+                const enCorreccion = corrigiendo?.id === r.id ? corrigiendo : null;
+                const ids = {
+                  campo: `correccion-${r.id}`,
+                  contador: `correccion-contador-${r.id}`,
+                  limpiada: `correccion-limpiada-${r.id}`,
+                  error: `correccion-error-${r.id}`,
+                };
                 return (
-                  <li key={r.id} className="flex items-start justify-between gap-3">
-                    <span>
-                      <span className="font-medium">{r.room || "Sin estancia"}</span>
-                      : {r.motivo}
-                    </span>
-                    <span className="flex shrink-0 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => reintentar(r)}
-                        aria-label={`Reintentar ${cual}`}
-                        className="text-red-700 underline hover:text-red-900"
-                      >
-                        Reintentar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => descartar(r)}
-                        aria-label={`Descartar ${cual}`}
-                        className="text-red-700 underline hover:text-red-900"
-                      >
-                        Descartar
-                      </button>
-                    </span>
+                  <li key={r.id} className="flex flex-col gap-2">
+                    {/* Motivo y acciones apilados: tres botones no caben al lado en 320 px */}
+                    <div className="flex flex-col gap-1">
+                      <span>
+                        <span className="font-medium">{r.room || "Sin estancia"}</span>
+                        : {r.motivo}
+                      </span>
+                      <span className="flex flex-wrap gap-x-4 gap-y-1">
+                        {/* Las fotos de un punto del checklist se suben sin descripción */}
+                        {!r.punto && !enCorreccion && (
+                          <button
+                            type="button"
+                            ref={(el) => {
+                              if (el) botonesCorregir.current.set(r.id, el);
+                              else botonesCorregir.current.delete(r.id);
+                            }}
+                            onClick={() => empezarCorreccion(r)}
+                            aria-label={`Corregir descripción de ${cual}`}
+                            className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
+                          >
+                            Corregir descripción
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => reintentar(r)}
+                          aria-label={`Reintentar ${cual}`}
+                          className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
+                        >
+                          Reintentar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => descartar(r)}
+                          aria-label={`Descartar ${cual}`}
+                          className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
+                        >
+                          Descartar
+                        </button>
+                      </span>
+                    </div>
+                    {enCorreccion && (
+                      <form onSubmit={guardarCorreccion} noValidate className="flex flex-col gap-1">
+                        <label htmlFor={ids.campo} className="font-medium">
+                          Descripción de {cual}
+                        </label>
+                        <textarea
+                          id={ids.campo}
+                          ref={campoCorreccion}
+                          value={enCorreccion.texto}
+                          aria-invalid={enCorreccion.error ? "true" : undefined}
+                          aria-describedby={[
+                            enCorreccion.error && ids.error,
+                            ids.contador,
+                            enCorreccion.limpiada && ids.limpiada,
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          onChange={(e) =>
+                            setCorrigiendo((c) => ({ ...c, texto: e.target.value, error: null }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-500 text-base text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <p id={ids.contador} className="text-xs text-slate-600 text-right">
+                          {/* Como el servidor: un emoji es un carácter (no dos) */}
+                          {[...enCorreccion.texto].length} de {DESCRIPCION_MAX} caracteres
+                        </p>
+                        {enCorreccion.limpiada && (
+                          <p id={ids.limpiada} className="text-xs text-slate-700">
+                            Se han quitado caracteres invisibles que el servidor no acepta.
+                          </p>
+                        )}
+                        {enCorreccion.error && (
+                          <p id={ids.error} className="text-xs font-medium text-red-700">
+                            {enCorreccion.error}
+                          </p>
+                        )}
+                        {/* Siempre montado: un fallo que se repite se vuelve a anunciar */}
+                        <div role="alert" className="text-xs font-medium text-red-700">
+                          {enCorreccion.fallo && <p>{enCorreccion.fallo}</p>}
+                        </div>
+                        <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <button
+                            type="submit"
+                            disabled={enCorreccion.enviando}
+                            aria-label={`Guardar y reenviar ${cual}`}
+                            className="min-h-[44px] px-3 rounded-lg bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-60"
+                          >
+                            Guardar y reenviar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelarCorreccion}
+                            aria-label={`Cancelar la corrección de ${cual}`}
+                            className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
+                          >
+                            Cancelar
+                          </button>
+                        </span>
+                      </form>
+                    )}
                   </li>
                 );
               })}

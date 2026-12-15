@@ -179,4 +179,59 @@ describe("reintentarEvidencia", () => {
     await reintentarEvidencia(99);
     expect(almacen.size).toBe(0);
   });
+
+  it("con una descripción corregida la guarda y la sube con ella", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A", description: "Mal\u200b" });
+    await syncPendingEvidences(vi.fn().mockRejectedValue(rechazo(400, "descripcion no puede…")));
+
+    await reintentarEvidencia(1, { description: "Grieta corregida" });
+
+    const subir = vi.fn().mockResolvedValue({ data: {} });
+    await syncPendingEvidences(subir);
+    expect(subir).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1, room: "A", description: "Grieta corregida" }),
+    );
+    expect(subir.mock.calls[0][0]).not.toHaveProperty("rechazada");
+  });
+
+  it("una descripción vacía también vale: se manda sin descripción", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A", description: "Mal\u200b" });
+    await syncPendingEvidences(vi.fn().mockRejectedValue(rechazo(400, "descripcion no puede…")));
+
+    await reintentarEvidencia(1, { description: "" });
+
+    expect((await getAllPendingEvidences())[0].description).toBe("");
+  });
+
+  it("sin descripción nueva conserva la que tenía", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A", description: "Original" });
+    await syncPendingEvidences(vi.fn().mockRejectedValue(rechazo(403, "Sin permiso.")));
+
+    await reintentarEvidencia(1);
+
+    expect((await getAllPendingEvidences())[0].description).toBe("Original");
+  });
+
+  it("no toca una foto de otro usuario guardada en el mismo móvil", async () => {
+    const ajena = { id: 1, inspectionId: 1, usuarioId: 9, rechazada: true, motivo: "x", description: "Suya" };
+    almacen.set(1, ajena);
+
+    await reintentarEvidencia(1, { description: "Cambiada" });
+    await reintentarEvidencia(1);
+
+    expect(almacen.get(1)).toEqual(ajena);
+  });
+
+  it("no toca una foto que no está rechazada (p. ej. subiéndose)", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A", description: "Original" });
+
+    await reintentarEvidencia(1, { description: "Cambiada" });
+
+    expect(almacen.get(1).description).toBe("Original");
+  });
+
+  it("si el operario la descartó, corregirla no la resucita", async () => {
+    await reintentarEvidencia(99, { description: "x" });
+    expect(almacen.size).toBe(0);
+  });
 });
