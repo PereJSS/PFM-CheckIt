@@ -4,6 +4,7 @@ import IntegracionesPanel from "../components/integraciones/IntegracionesPanel";
 import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
+import { useTituloPagina } from "../hooks/useTituloPagina";
 
 // Texto para un rechazo de la API: el motivo si es un 4xx; si no (5xx, sin red), genérico
 const errorDeAccion = (prefijo, err) => {
@@ -99,9 +100,19 @@ const OP_EMPTY = {
   password: "",
 };
 
+// Módulos del panel: la pestaña de navegación y el título de la página
+const PESTANAS = [
+  { id: "inspecciones", label: "Inspecciones" },
+  { id: "propiedades", label: "Propiedades" },
+  { id: "operarios", label: "Operarios" },
+  { id: "checklists", label: "Checklists" },
+  { id: "integraciones", label: "Integraciones" },
+];
+
 export default function AdminPage() {
   // Tab activa del panel de administración.
   const [tab, setTab] = useState("inspecciones");
+  useTituloPagina(PESTANAS.find((t) => t.id === tab).label);
 
   // ── Inspecciones ──────────────────────────────────────────────────────────
   const [inspections, setInspections] = useState([]);
@@ -495,13 +506,7 @@ export default function AdminPage() {
         {/* Pestañas */}
         {/* Navegación principal entre módulos del panel. */}
         <nav className="flex gap-1 mb-8 border-b border-slate-200">
-          {[
-            { id: "inspecciones", label: "Inspecciones" },
-            { id: "propiedades", label: "Propiedades" },
-            { id: "operarios", label: "Operarios" },
-            { id: "checklists", label: "Checklists" },
-            { id: "integraciones", label: "Integraciones" },
-          ].map((t) => (
+          {PESTANAS.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}

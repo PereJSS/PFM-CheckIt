@@ -182,3 +182,10 @@ describe("Alta por invitación (B3)", () => {
     expect(ayuda.textContent).toMatch(/para este correo/);
   });
 });
+
+describe("Alta: título de la pestaña", () => {
+  it("dice que es la pantalla de crear cuenta", () => {
+    abrir("/register");
+    expect(document.title).toBe("Crear cuenta · CheckIt");
+  });
+});

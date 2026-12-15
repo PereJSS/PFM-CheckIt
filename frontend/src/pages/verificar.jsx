@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { consultarVerificacion } from "../services/verificacion";
 import { calculateSHA256 } from "../utils/hash";
+import { useTituloPagina } from "../hooks/useTituloPagina";
 import { base64ABytes, comprobarRespuesta, normalizarClave } from "../utils/verificacion";
 
 const CLAVE_HEX = /^[0-9a-f]{64}$/;
@@ -336,13 +337,7 @@ export default function Verificar() {
 
   const ocupada = fase === "calculando" || fase === "consultando";
 
-  useEffect(() => {
-    const anterior = document.title;
-    document.title = "Verificar una foto · CheckIt";
-    return () => {
-      document.title = anterior;
-    };
-  }, []);
+  useTituloPagina("Verificar una foto");
 
   const errorDeCampo = (campo, referencia, mensaje) => {
     setCampoErroneo(campo);

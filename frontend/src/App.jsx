@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Login from "./pages/login";
 import Register from "./pages/register";
@@ -75,7 +75,29 @@ function ProtectedRoute({ children, allowedRoles }) {
     };
   }, [token, intento]);
 
+  // Tras «Reintentar» el botón desaparece y el foco caería en el <body> sin que un lector de
+  // pantalla diga nada (WCAG 2.4.3). Si vuelve a fallar, va al nuevo «Reintentar»: el aviso
+  // (role=alert) ya se anuncia al aparecer y enfocarlo lo leería dos veces. Si entra, va al
+  // encabezado de la pantalla. Solo tras pulsar el botón, y una vez por pulsación.
+  const focoPendiente = useRef(false);
+  const botonReintentar = useRef(null);
+  const contenido = useRef(null);
+  useEffect(() => {
+    if (!focoPendiente.current || isLoading) return;
+    focoPendiente.current = false;
+    if (sinConexion) {
+      botonReintentar.current?.focus();
+      return;
+    }
+    // La pantalla puede no tener aún su <h1> (el operario lo pinta al cargar el listado)
+    const destino = contenido.current?.querySelector("h1") ?? contenido.current;
+    if (!destino) return;
+    if (!destino.hasAttribute("tabindex")) destino.setAttribute("tabindex", "-1");
+    destino.focus();
+  }, [isLoading, sinConexion]);
+
   const reintentar = () => {
+    focoPendiente.current = true;
     setSinConexion(false);
     setIsLoading(true);
     setIntento((n) => n + 1);
@@ -102,6 +124,7 @@ function ProtectedRoute({ children, allowedRoles }) {
           No se pudo comprobar la sesión: no hay conexión. Las fotos guardadas en este móvil se conservan.
         </p>
         <button
+          ref={botonReintentar}
           type="button"
           onClick={reintentar}
           className="min-h-11 px-4 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
@@ -121,7 +144,7 @@ function ProtectedRoute({ children, allowedRoles }) {
   }
 
   // Caso permitido: renderiza el contenido protegido.
-  return children;
+  return <div ref={contenido}>{children}</div>;
 }
 
 export default function App() {

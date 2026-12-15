@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // ProtectedRoute (#15): sin red no se cierra la sesión; solo un 401/403 la cierra.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../services/api", () => ({ default: { get: vi.fn() } }));
-vi.mock("../pages/inspeccion", () => ({ default: () => <p>Página del operario</p> }));
+// El operario tiene encabezado y el admin no: así se prueban los dos destinos del foco
+vi.mock("../pages/inspeccion", () => ({ default: () => <h1>Página del operario</h1> }));
 vi.mock("../pages/admin", () => ({ default: () => <p>Página del admin</p> }));
 vi.mock("../pages/login", () => ({ default: () => <p>Página de login</p> }));
 vi.mock("../pages/register", () => ({ default: () => null }));
@@ -102,5 +103,43 @@ describe("ProtectedRoute", () => {
     render(<App />);
     expect(await screen.findByText("Página del operario")).toBeTruthy();
     expect(screen.queryByText("Página del admin")).toBeNull();
+  });
+});
+
+// Al pulsar «Reintentar» el botón desaparece: sin esto el foco caería en el <body> y un
+// lector de pantalla no diría nada (WCAG 2.4.3)
+describe("ProtectedRoute: foco tras «Reintentar»", () => {
+  // El aviso (role=alert) se anuncia solo al aparecer; enfocarlo lo haría leer dos veces
+  it("si vuelve a fallar, el foco va al nuevo «Reintentar» y el aviso se anuncia", async () => {
+    api.get.mockRejectedValue(sinRed());
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    const boton = screen.getByRole("button", { name: "Reintentar" });
+    await waitFor(() => expect(document.activeElement).toBe(boton));
+  });
+
+  it("si entra, el foco va al encabezado de la pantalla", async () => {
+    api.get.mockRejectedValueOnce(sinRed()).mockResolvedValueOnce({ data: { role: "OPERARIO" } });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    const titulo = await screen.findByRole("heading", { name: "Página del operario" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+  });
+
+  it("si la pantalla aún no tiene encabezado, el foco va a su contenedor", async () => {
+    window.history.pushState({}, "", "/");
+    api.get.mockRejectedValueOnce(sinRed()).mockResolvedValueOnce({ data: { role: "ADMINISTRADOR" } });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    const pagina = await screen.findByText("Página del admin");
+    await waitFor(() => expect(document.activeElement).toBe(pagina.parentElement));
+  });
+
+  it("en la primera carga no mueve el foco", async () => {
+    api.get.mockRejectedValue(sinRed());
+    render(<App />);
+    expect(await screen.findByText(/No se pudo comprobar la sesión/)).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
   });
 });

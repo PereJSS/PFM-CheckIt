@@ -34,3 +34,10 @@ describe("Login: registro cerrado (B3)", () => {
     expect(screen.queryByRole("link", { name: /Regístrate/i })).toBeNull();
   });
 });
+
+describe("Login: título de la pestaña", () => {
+  it("dice que es la pantalla de iniciar sesión", () => {
+    render(<MemoryRouter><Login /></MemoryRouter>);
+    expect(document.title).toBe("Iniciar sesión · CheckIt");
+  });
+});
