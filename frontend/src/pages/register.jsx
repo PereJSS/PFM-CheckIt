@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import api from "../services/api";
+import { useTituloPagina } from "../hooks/useTituloPagina";
 
 // Alta de administrador (cliente), solo con invitación (B3). El enlace trae el token tras `#`
 // (`/register#invitacion=…`): el navegador no lo envía al servidor ni en el Referer.
@@ -88,6 +89,7 @@ function Aviso({ titulo, children }) {
 }
 
 export default function Register() {
+  useTituloPagina("Crear cuenta");
   const navigate = useNavigate();
   const location = useLocation();
   // Se lee una vez: justo después se quita de la barra de direcciones

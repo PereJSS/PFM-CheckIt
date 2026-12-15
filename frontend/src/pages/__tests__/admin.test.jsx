@@ -113,3 +113,14 @@ describe("AdminPage: cerrar sesión", () => {
     expect(salir).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("AdminPage: título de la pestaña", () => {
+  it("nombra la pestaña abierta del panel y cambia con ella", async () => {
+    render(<AdminPage />);
+    await waitFor(() => expect(document.title).toBe("Inspecciones · CheckIt"));
+    await userEvent.click(screen.getByRole("button", { name: "Propiedades" }));
+    expect(document.title).toBe("Propiedades · CheckIt");
+    await userEvent.click(screen.getByRole("button", { name: "Integraciones" }));
+    expect(document.title).toBe("Integraciones · CheckIt");
+  });
+});

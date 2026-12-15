@@ -132,3 +132,31 @@ describe("InspectionPage: resultado de cada tanda de subida", () => {
   });
 });
 
+
+describe("InspectionPage: título de la pestaña", () => {
+  it("en el listado dice «Mis inspecciones» y al abrir una, cuál es", async () => {
+    render(<InspectionPage />);
+    await waitFor(() => expect(document.title).toBe("Mis inspecciones · CheckIt"));
+    await userEvent.click(await screen.findByRole("button", { name: /Piso Centro/ }));
+    expect(document.title).toBe("Piso Centro · #5 · CheckIt");
+    await userEvent.click(screen.getByRole("button", { name: /Volver/ }));
+    expect(document.title).toBe("Mis inspecciones · CheckIt");
+  });
+});
+
+describe("InspectionPage: encabezado mientras carga", () => {
+  // Destino del foco al entrar tras «Reintentar»: tiene que estar desde el principio
+  it("pinta «Mis inspecciones» y anuncia la carga antes de tener el listado", async () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    render(<InspectionPage />);
+    expect(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" })).toBeTruthy();
+    expect(screen.getByText(/Cargando inspecciones/).getAttribute("role")).toBe("status");
+  });
+
+  it("una inspección sin nombre de propiedad no pone «undefined» en el título", async () => {
+    api.get.mockResolvedValueOnce({ data: [{ id: 9, estado: "EN_PROGRESO" }] });
+    render(<InspectionPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /#9/ }));
+    expect(document.title).toBe("Inspección · #9 · CheckIt");
+  });
+});

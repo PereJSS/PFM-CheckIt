@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import InspectionForm from "../components/inspectionForm";
+import { useTituloPagina } from "../hooks/useTituloPagina";
 import api, { salir } from "../services/api";
 import {
   getRejectedEvidences,
@@ -53,6 +54,11 @@ export default function InspectionPage() {
   // Estado principal de la pantalla del operario.
   const [inspecciones, setInspecciones] = useState([]);
   const [seleccionada, setSeleccionada] = useState(null);
+  useTituloPagina(
+    seleccionada
+      ? `${seleccionada.propiedad_nombre || "Inspección"} · #${seleccionada.id}`
+      : "Mis inspecciones",
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [syncInfo, setSyncInfo] = useState(null);
@@ -317,8 +323,20 @@ export default function InspectionPage() {
             </ul>
           </section>
         )}
+        {/* Encabezado del listado desde el principio, también mientras carga: es donde va
+            el foco al entrar tras «Reintentar» (ProtectedRoute) */}
+        {!seleccionada && (
+          <div className="mb-6">
+            <h1 className="text-2xl font-semibold text-slate-900">
+              Mis inspecciones
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Selecciona una para comenzar
+            </p>
+          </div>
+        )}
         {loading && (
-          <p className="text-sm text-slate-500">Cargando inspecciones…</p>
+          <p role="status" className="text-sm text-slate-500">Cargando inspecciones…</p>
         )}
         {error && <p className="text-sm text-red-600">{error}</p>}
 
@@ -359,17 +377,8 @@ export default function InspectionPage() {
                 />
               </>
             ) : (
-              /* ── Lista de inspecciones activas ── */
+              /* ── Lista de inspecciones activas (el encabezado va arriba) ── */
               <>
-                <div className="mb-6">
-                  <h1 className="text-2xl font-semibold text-slate-900">
-                    Mis inspecciones
-                  </h1>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Selecciona una para comenzar
-                  </p>
-                </div>
-
                 {activas.length === 0 ? (
                   <p className="text-sm text-slate-500">
                     No tienes inspecciones pendientes asignadas.

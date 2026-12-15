@@ -1,5 +1,6 @@
 import { useState } from "react";
 import api from "../services/api";
+import { useTituloPagina } from "../hooks/useTituloPagina";
 import { guardarRol, guardarUsuarioId, setAuthTokens } from "../services/authStorage";
 
 // Acepta roles legacy para evitar fallos de redirección por variantes de nombre.
@@ -11,6 +12,7 @@ const isAdminRole = (role) => {
 };
 
 export default function Login() {
+  useTituloPagina("Iniciar sesión");
   // Estado del formulario de acceso y flags de UX.
   const [credentials, setCredentials] = useState({
     username: "",
