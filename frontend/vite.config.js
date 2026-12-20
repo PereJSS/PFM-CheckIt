@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { paginasEstaticas } from "./paginas.config.js";
 import { opcionesPWA } from "./pwa.config.js";
 
 const { headers } = JSON.parse(readFileSync(new URL("./vercel.json", import.meta.url), "utf8"));
@@ -45,7 +46,7 @@ const conexionesEnLaCsp = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), huellaCabeceras, conexionesEnLaCsp, VitePWA(opcionesPWA)],
+  plugins: [react(), tailwindcss(), huellaCabeceras, conexionesEnLaCsp, paginasEstaticas, VitePWA(opcionesPWA)],
   // `vite preview` responde con las cabeceras de producción: así la CSP se prueba en local
   preview: { headers: Object.fromEntries(globales.map((h) => [h.key, h.value])) },
   server: {

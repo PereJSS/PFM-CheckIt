@@ -62,6 +62,30 @@ describe("service worker construido", () => {
     expect(html).toContain(`<meta name="checkit-cabeceras" content="${huella}">`);
   });
 
+  it("genera 404.html y verificar.html con la aplicación, fuera de la precarga", () => {
+    const leer = (nombre) => readFileSync(join(salida, nombre), "utf8");
+    const script = leer("index.html").match(/<script type="module"[^>]*>/)[0];
+    for (const nombre of ["404.html", "verificar.html"]) {
+      expect(leer(nombre)).toContain(script);
+      expect(sw).not.toContain(nombre);
+    }
+    expect(leer("404.html")).toContain("<title>Página no encontrada · CheckIt</title>");
+    const verificar = leer("verificar.html");
+    expect(verificar).toContain("<title>Verificar una foto · CheckIt</title>");
+    expect(verificar).toContain('<link rel="canonical" href="https://pfm-check-it.vercel.app/verificar"');
+    const descripcion = (html) => html.match(/<meta name="description" content="([^"]+)"/)[1];
+    expect(descripcion(verificar)).not.toBe(descripcion(leer("index.html")));
+    expect(verificar).toContain(`<meta property="og:description" content="${descripcion(verificar)}"`);
+  });
+
+  it("la imagen al compartir existe y no se precarga en el móvil", () => {
+    const html = readFileSync(join(salida, "index.html"), "utf8");
+    const url = html.match(/<meta property="og:image" content="([^"]+)"/)[1];
+    expect(url).toMatch(/^https:\/\//);
+    expect(existsSync(join(salida, new URL(url).pathname))).toBe(true);
+    expect(sw).not.toContain("compartir.jpg");
+  });
+
   it("publica un manifiesto con iconos que existen", () => {
     const manifiesto = JSON.parse(readFileSync(join(salida, "manifest.webmanifest"), "utf8"));
     expect(manifiesto.name).toBe("CheckIt");

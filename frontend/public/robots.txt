@@ -1,0 +1,6 @@
+# Sin Disallow a propósito: el panel y el login llevan noindex (vercel.json), y un buscador
+# bloqueado aquí no llegaría a leerlo
+User-agent: *
+Allow: /
+
+Sitemap: https://pfm-check-it.vercel.app/sitemap.xml

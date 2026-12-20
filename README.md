@@ -588,6 +588,9 @@ Si Sentry no arranca (DSN mal escrito, opción que cambie con el SDK), la aplica
 
 - **Si cambia el dominio de la API** (`VITE_API_URL`) o el frontend llama a otro servicio, hay que añadir su origen a `connect-src`; si no, el navegador bloquea esas peticiones. Con `VITE_API_URL` o `VITE_SENTRY_DSN`, el build falla si falta su origen.
 - `npx vite preview` responde con las mismas cabeceras, para probar la CSP en local. `npm run dev` no las lleva.
+- **Una pantalla nueva** necesita su ruta en `App.jsx` y sus dos `rewrites` en `vercel.json` (con y sin barra final); si faltan, al recargarla daría 404 (`rutas.test.js` lo comprueba). Las direcciones desconocidas reciben `404.html` con un 404 de verdad; sin conexión, la aplicación muestra la misma página.
+- Los buscadores solo indexan `/verificar`: el resto lleva `X-Robots-Tag: noindex`. `404.html` y `verificar.html` salen de `index.html` en el build (`paginas.config.js`).
+- **Al cambiar de dominio**: `index.html`, `paginas.config.js`, `public/robots.txt` y `public/sitemap.xml`.
 - El build mete en `index.html` una huella de las cabeceras: sin ella, el service worker de las apps ya instaladas seguiría sirviendo las antiguas.
 
 ---

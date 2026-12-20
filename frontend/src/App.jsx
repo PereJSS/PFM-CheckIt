@@ -5,6 +5,7 @@ import Register from "./pages/register";
 import AdminPage from "./pages/admin";
 import InspectionPage from "./pages/inspeccion";
 import Verificar from "./pages/verificar";
+import NoEncontrada from "./pages/noEncontrada";
 import AvisoActualizacion from "./components/AvisoActualizacion";
 import api from "./services/api";
 import { clearAuthTokens, getAccessToken, getRolGuardado, guardarRol, guardarUsuarioId } from "./services/authStorage";
@@ -181,8 +182,8 @@ export default function App() {
           }
         />
 
-        {/* Cualquier ruta desconocida redirige al login */}
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        {/* Una pantalla nueva necesita también su rewrite en vercel.json (rutas.test.js) */}
+        <Route path="*" element={<NoEncontrada />} />
       </Routes>
     </BrowserRouter>
   );

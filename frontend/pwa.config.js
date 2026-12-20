@@ -28,6 +28,8 @@ export const opcionesPWA = {
   },
   workbox: {
     globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
+    // Solo para la web: sin red, cualquier navegación usa index.html
+    globIgnores: ["**/node_modules/**/*", "404.html", "verificar.html"],
     navigateFallback: "index.html",
     // Una navegación a /api (p. ej. /api/v1/docs/ en local) va siempre a la red
     navigateFallbackDenylist: [/^\/api(\/|$)/],
