@@ -11,14 +11,17 @@ export const DESCRIPCION_MAX = 1000;
 const PROHIBIDO = /(?![\n\r\t\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const PROHIBIDOS = new RegExp(PROHIBIDO.source, "gu");
 
-// Por qué el servidor rechazaría la descripción, o null. Cuenta como él: NFC, saltos
-// \r\n como uno y sin espacios en los extremos
+// Caracteres que cuenta el servidor: NFC, saltos \r\n como uno, sin espacios en los
+// extremos y un emoji como uno (puntos de código, no unidades UTF-16)
+export const longitudDescripcion = (texto) =>
+  [...(texto ?? "").normalize("NFC").replace(/\r\n?/g, "\n").trim()].length;
+
+// Por qué el servidor rechazaría la descripción, o null
 export const motivoDescripcionNoValida = (texto) => {
   if (PROHIBIDO.test(texto)) {
     return "La descripción no puede contener caracteres invisibles, de control ni de dirección del texto.";
   }
-  const normalizado = texto.normalize("NFC").replace(/\r\n?/g, "\n").trim();
-  if ([...normalizado].length > DESCRIPCION_MAX) {
+  if (longitudDescripcion(texto) > DESCRIPCION_MAX) {
     return `La descripción no puede tener más de ${DESCRIPCION_MAX} caracteres.`;
   }
   return null;

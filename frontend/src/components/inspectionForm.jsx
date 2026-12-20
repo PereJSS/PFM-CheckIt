@@ -22,7 +22,12 @@ import {
 } from "../services/checklists";
 import ChecklistFlow from "./ChecklistFlow";
 import api from "../services/api";
-import { DESCRIPCION_MAX } from "../services/formularioEvidencia";
+import {
+  DESCRIPCION_MAX,
+  limpiarDescripcion,
+  longitudDescripcion,
+  motivoDescripcionNoValida,
+} from "../services/formularioEvidencia";
 import { esRechazoDefinitivo, motivoDelRechazo } from "../services/erroresSubida";
 
 const ROOMS = [
@@ -446,6 +451,14 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   const [step, setStep] = useState(1);
   const [estanciaElegida, setRoom] = useState("");
   const [description, setDescription] = useState("");
+  // Se quitaron invisibles al escribir o pegar: el operario no los ve, se le avisa
+  const [descripcionLimpiada, setDescripcionLimpiada] = useState(false);
+  // Por qué no se puede hacer la foto con esta descripción: va junto al campo
+  const [errorDescripcion, setErrorDescripcion] = useState(null);
+  const campoDescripcion = useRef(null);
+  // Mismo recuento que el servidor
+  const largoDescripcion = longitudDescripcion(description);
+  const sobranDescripcion = largoDescripcion - DESCRIPCION_MAX;
   const [status, setStatus] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   // Input oculto para abrir cámara nativa en móvil.
@@ -627,6 +640,13 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       });
       return false;
     }
+    // Lo mismo que rechazaría el servidor: mejor saberlo antes que con la foto en el móvil
+    const motivo = punto ? null : motivoDescripcionNoValida(description);
+    if (motivo) {
+      setErrorDescripcion(motivo);
+      setStatus(null);
+      return false;
+    }
 
     setStatus({ type: "loading", text: "Preparando la foto…" });
     // Solo esto decide si la foto está guardada: lo de después no puede decir lo
@@ -694,6 +714,8 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
     setStep(1);
     setRoom("");
     setDescription("");
+    setDescripcionLimpiada(false);
+    setErrorDescripcion(null);
     setFotosDelDano(0);
   };
 
@@ -701,7 +723,18 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   const fotoDePunto = (punto, estancia) => abrirCaptura({ id: punto.id, estancia });
 
   // Desde «Otras fotos»: sin punto
-  const openCamera = () => abrirCaptura(null);
+  // La descripción se comprueba antes de abrir la cámara: así no se pierde una foto hecha
+  const openCamera = () => {
+    const motivo = motivoDescripcionNoValida(description);
+    if (motivo) {
+      // El foco al campo lee el error (aria-describedby), también si se repite el mismo
+      setErrorDescripcion(motivo);
+      setStatus(null);
+      campoDescripcion.current?.focus();
+      return;
+    }
+    abrirCaptura(null);
+  };
 
   // El destino de la foto viaja hasta processFile (la cámara se abre fuera de este render)
   const abrirCaptura = (destino) => {
@@ -899,24 +932,56 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
           {step === 2 && (
             <div className="flex flex-col gap-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
+                <label
+                  htmlFor="descripcion-dano"
+                  className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2"
+                >
                   Descripción del daño en{" "}
                   <span className="text-slate-800">{estanciaElegida}</span>
                 </label>
                 <textarea
+                  id="descripcion-dano"
+                  ref={campoDescripcion}
                   value={description}
-                  maxLength={DESCRIPCION_MAX}
-                  aria-describedby="contador-descripcion"
-                  onChange={(e) => setDescription(e.target.value)}
+                  aria-invalid={errorDescripcion || sobranDescripcion > 0 ? "true" : undefined}
+                  aria-describedby={[
+                    errorDescripcion && "descripcion-error",
+                    "contador-descripcion",
+                    descripcionLimpiada && "descripcion-limpiada",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onChange={(e) => {
+                    // Sin maxLength: cuenta un emoji como dos; el tope lo mira motivoDescripcionNoValida
+                    const texto = limpiarDescripcion(e.target.value);
+                    if (texto !== e.target.value) setDescripcionLimpiada(true);
+                    setDescription(texto);
+                    // El error sigue al texto: corregido, se va
+                    if (errorDescripcion) setErrorDescripcion(motivoDescripcionNoValida(texto));
+                  }}
                   placeholder="Ej: Arañazo profundo en la puerta del armario…"
                   className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                 />
+                {/* Siempre montado: el error se anuncia al aparecer */}
+                <p id="descripcion-error" role="alert" className="mt-1 text-xs font-medium text-red-700">
+                  {errorDescripcion}
+                </p>
                 <p
                   id="contador-descripcion"
-                  className="mt-1 text-xs text-slate-600 text-right"
+                  className={`mt-1 text-xs text-right ${sobranDescripcion > 0 ? "font-semibold text-red-700" : "text-slate-600"}`}
                 >
-                  {description.length}/{DESCRIPCION_MAX} caracteres
+                  {largoDescripcion} de {DESCRIPCION_MAX} caracteres
+                  {sobranDescripcion > 0 &&
+                    `: ${sobranDescripcion === 1 ? "sobra 1" : `sobran ${sobranDescripcion}`}`}
                 </p>
+                {/* Región de estado siempre montada: el aviso se anuncia al aparecer */}
+                <div role="status">
+                  {descripcionLimpiada && (
+                    <p id="descripcion-limpiada" className="mt-1 text-xs text-slate-700">
+                      Se han quitado caracteres invisibles que el servidor no acepta.
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* Botón cámara principal */}

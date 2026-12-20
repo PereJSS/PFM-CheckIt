@@ -60,9 +60,50 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("InspectionForm: descripción y errores de subida", () => {
-  it("limita la descripción a 1000 caracteres", () => {
+  it("la descripción cuenta como el servidor: sin maxLength y un emoji es un carácter", () => {
     irAlPaso2();
-    expect(screen.getByRole("textbox")).toHaveProperty("maxLength", 1000);
+    const campo = screen.getByLabelText(/Descripción del daño en Cocina/);
+    expect(campo.hasAttribute("maxlength")).toBe(false);
+    fireEvent.change(campo, { target: { value: "Grieta 👍" } });
+    expect(screen.getByText("8 de 1000 caracteres")).toBeTruthy();
+  });
+
+  it("con más de 1000 caracteres no abre la cámara ni guarda la foto, y lo dice junto al campo", async () => {
+    irAlPaso2();
+    const campo = screen.getByRole("textbox");
+    fireEvent.change(campo, { target: { value: "a".repeat(1001) } });
+    // El contador lo marca con texto, no solo con color
+    expect(screen.getByText(/1001 de 1000 caracteres: sobra 1/)).toBeTruthy();
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: /Abrir cámara/ }));
+    const error = document.getElementById("descripcion-error");
+    expect(error.getAttribute("role")).toBe("alert");
+    expect(error.textContent).toMatch(/más de 1000 caracteres/);
+    expect(campo.getAttribute("aria-describedby")).toContain("descripcion-error");
+    expect(document.activeElement).toBe(campo);
+    expect(screen.queryByLabelText("Seleccionar archivo")).toBeNull();
+    // La cámara nativa del móvil tampoco la guarda
+    subirFoto();
+    await waitFor(() => expect(error.textContent).toMatch(/más de 1000 caracteres/));
+    expect(procesarFoto).not.toHaveBeenCalled();
+    expect(saveEvidenceOffline).not.toHaveBeenCalled();
+    // Corregida, el error y la marca de inválido se van
+    fireEvent.change(campo, { target: { value: "a".repeat(1000) } });
+    expect(error.textContent).toBe("");
+    expect(campo.getAttribute("aria-invalid")).toBeNull();
+    expect(campo.getAttribute("aria-describedby")).not.toContain("descripcion-error");
+  });
+
+  it("quita los caracteres invisibles al escribir, lo avisa y guarda la descripción limpia", async () => {
+    irAlPaso2();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Grie\u200bta\u202e" } });
+    expect(screen.getByRole("textbox").value).toBe("Grieta");
+    // Se anuncia: está en una región de estado
+    expect(screen.getByText(/Se han quitado caracteres invisibles/).closest('[role="status"]')).toBeTruthy();
+    subirFoto();
+    await waitFor(() =>
+      expect(saveEvidenceOffline).toHaveBeenCalledWith(expect.objectContaining({ description: "Grieta" })),
+    );
   });
 
   it("toda foto se guarda en la cola con su huella y miniatura y se pide subirla; aquí no se sube", async () => {
