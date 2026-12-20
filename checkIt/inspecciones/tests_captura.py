@@ -2,6 +2,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework import status
@@ -17,6 +18,7 @@ from .tests import _make_image
 @patch('inspecciones.views.solicitar_sello_tiempo', return_value=None)
 class CapturadaEnSubidaTest(APITestCase):
     def setUp(self):
+        cache.clear()  # el límite de subidas por usuario cuenta en caché
         admin = User.objects.create_user(username='admin', password='Pass1234!', role=User.Role.ADMIN)
         self.op = User.objects.create_user(username='op', password='Pass1234!', role=User.Role.OPERARIO)
         prop = Propiedad.objects.create(owner=admin, nombre='Prop', direccion='C1')

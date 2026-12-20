@@ -18,6 +18,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.test import TestCase, override_settings
 from pyhanko.sign.timestamps.dummy_client import DummyTimeStamper
@@ -367,6 +368,7 @@ def _raiz_comprobada(test, manifiesto, *hashes):
 
 class _ConInspeccion:
     def _crear_inspeccion(self):
+        cache.clear()  # el límite de subidas por usuario cuenta en caché
         self.admin = User.objects.create_user(username='admin_m', password='Pass1234!', role=User.Role.ADMIN)
         self.operario = User.objects.create_user(
             username='op_m', password='Pass1234!', role=User.Role.OPERARIO, administrador=self.admin

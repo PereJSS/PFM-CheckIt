@@ -183,6 +183,8 @@ El proyecto usa python-decouple. Variables disponibles:
 | `AUDIT_THROTTLE_RATE` | No          | Límite de la auditoría pública por IP (por defecto `30/min`) |
 | `VERIFICACION_THROTTLE_RATE` | No | Límite del verificador público por IP (por defecto `30/min`) |
 | `PAQUETE_THROTTLE_RATE` | No        | Límite de descargas del paquete probatorio por usuario (por defecto `10/hour`) |
+| `EVIDENCIAS_THROTTLE_RATE` | No     | Límite de subida de fotos por usuario (por defecto `60/min`); el móvil reintenta solo |
+| `EVIDENCIAS_MAX_POR_INSPECCION` | No | Máximo de fotos por inspección (por defecto `300`); después, la subida responde `409` |
 | `AUTH_LOGIN_THROTTLE_RATE` | No     | Límite de login por IP (por defecto `10/min`) |
 | `AUTH_USUARIO_THROTTLE_RATE` | No   | Límite de login por username, independiente de la IP (por defecto `5/min`) |
 | `AUTH_REFRESH_THROTTLE_RATE` | No   | Límite de refresco del token por IP (por defecto `30/min`) |
@@ -463,7 +465,7 @@ La documentación es pública porque la usan los integradores de PMS:
 
 El esquema se valida con `python manage.py spectacular --validate --fail-on-warn` (también en el CI).
 
-Límites (respuesta `429` con `Retry-After`): auditoría pública, login (por IP **y** por username), refresco, cierre de sesión, registro, comprobación de invitaciones y webhooks de entrada; ver las variables `*_THROTTLE_RATE`. La IP del cliente se toma de `X-Forwarded-For` según `NUM_PROXIES`. Los contadores viven en la caché: en producción define `REDIS_URL` para que sean compartidos entre procesos.
+Límites (respuesta `429` con `Retry-After`): auditoría pública, login (por IP **y** por username), refresco, cierre de sesión, registro, comprobación de invitaciones, subida de fotos (por usuario) y webhooks de entrada; ver las variables `*_THROTTLE_RATE`. La IP del cliente se toma de `X-Forwarded-For` según `NUM_PROXIES`. Los contadores viven en la caché: en producción define `REDIS_URL` para que sean compartidos entre procesos.
 
 ---
 

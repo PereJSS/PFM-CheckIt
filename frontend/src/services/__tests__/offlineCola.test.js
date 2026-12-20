@@ -230,6 +230,39 @@ describe("resumen de la tanda", () => {
   });
 });
 
+describe("límite de subidas del servidor (429)", () => {
+  it("para la tanda: las que quedan cuentan como pendientes y no se envían", async () => {
+    for (const room of ["A", "B", "C", "D"]) await saveEvidenceOffline({ inspectionId: 1, room });
+    const subir = vi.fn().mockResolvedValueOnce({ data: {} }).mockRejectedValue(rechazo(429, "Espera"));
+    const r = await syncPendingEvidences(subir);
+    expect(subir).toHaveBeenCalledTimes(2);
+    expect(r).toMatchObject({ syncedCount: 1, failedCount: 3, rejected: [] });
+    expect(await getFotosLocales(1)).toHaveLength(3);
+    // Al siguiente intento entran todas
+    const despues = await syncPendingEvidences(vi.fn().mockResolvedValue({ data: {} }));
+    expect(despues.syncedCount).toBe(3);
+  });
+
+  it("tampoco da otra vuelta aunque se guarde una foto entretanto", async () => {
+    await saveEvidenceOffline({ inspectionId: 1, room: "A" });
+    let fallar;
+    const subir = vi.fn(() => new Promise((_, rej) => (fallar = () => rej(rechazo(429, "Espera")))));
+    const tanda = syncPendingEvidences(subir);
+    await vi.waitFor(() => expect(subir).toHaveBeenCalledTimes(1));
+    await saveEvidenceOffline({ inspectionId: 1, room: "B" });
+    syncPendingEvidences(subir);
+    fallar();
+    expect((await tanda).failedCount).toBe(1);
+    expect(subir).toHaveBeenCalledTimes(1);
+  });
+
+  it("otro fallo pasajero no para la tanda", async () => {
+    for (const room of ["A", "B"]) await saveEvidenceOffline({ inspectionId: 1, room });
+    const subir = vi.fn().mockRejectedValueOnce(rechazo(503, "")).mockResolvedValue({ data: {} });
+    expect(await syncPendingEvidences(subir)).toMatchObject({ syncedCount: 1, failedCount: 1 });
+  });
+});
+
 describe("fotos locales de una inspección (para la tira de fotos)", () => {
   it("pendientes y rechazadas del usuario, con su miniatura", async () => {
     await saveEvidenceOffline({ inspectionId: 1, room: "A", miniatura: MINI, punto: 10 });

@@ -2,6 +2,7 @@
 fotos por punto, regla de completado y resumen en el listado."""
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.contrib.admin.sites import site as admin_site
 from django.db import connection
 from django.forms.models import model_to_dict
@@ -31,6 +32,7 @@ INSPECCIONES = '/api/v1/inspecciones/'
 
 class BaseChecklistApi(APITestCase):
     def setUp(self):
+        cache.clear()  # el límite de subidas por usuario cuenta en caché
         # Sin red: la TSA no se consulta en los tests
         parche = patch('inspecciones.views.solicitar_sello_tiempo', return_value=None)
         parche.start()

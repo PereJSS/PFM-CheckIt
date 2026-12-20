@@ -295,6 +295,10 @@ def _foto_ya_guardada(inspeccion, punto, estancia, **declarado):
     ).order_by('pk').first()
 
 
+def _tope_de_fotos(inspeccion):
+    return Evidencia.objects.filter(inspeccion=inspeccion).count() >= settings.EVIDENCIAS_MAX_POR_INSPECCION
+
+
 def _plantilla_propia(valor, usuario):
     """(plantilla, error) para el campo opcional `plantilla` de una petición del admin."""
     pk = _id_entero(valor)
@@ -309,7 +313,7 @@ def _plantilla_propia(valor, usuario):
 class InspeccionViewSet(viewsets.ModelViewSet):
     queryset: QuerySet[Inspeccion] = cast(QuerySet[Inspeccion], Inspeccion.objects.all())
     serializer_class = InspeccionSerializer
-    # Solo lo fija la acción que lo necesita (paquete-probatorio); sin él, ScopedRateThrottle no limita
+    # Solo lo fija la acción que lo necesita (paquete-probatorio, evidencias); sin él, ScopedRateThrottle no limita
     throttle_scope = None
 
     # Filtramos las inspecciones según el rol del usuario
@@ -633,7 +637,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         respuesta['Cache-Control'] = 'private, no-store'
         return respuesta
 
-    @action(detail=True, methods=['post'], url_path='evidencias')
+    @action(detail=True, methods=['post'], url_path='evidencias',
+            throttle_classes=[ScopedRateThrottle], throttle_scope='evidencias')
     def upload_evidence(self, request, pk=None):
         """POST /api/v1/inspecciones/{id}/evidencias/ (repetir el mismo envío no duplica la foto)"""
         inspeccion = self.get_object()
@@ -699,6 +704,11 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             {"error": "La inspección ya está completada; no admite más evidencias."},
             status=status.HTTP_409_CONFLICT,
         )
+        # También 409 con mensaje: el móvil la aparta y lo explica, no la reintenta sin fin
+        tope = Response(
+            {"error": f"La inspección ya tiene {settings.EVIDENCIAS_MAX_POR_INSPECCION} fotos, el máximo permitido."},
+            status=status.HTTP_409_CONFLICT,
+        )
 
         # Un reenvío se reconoce antes que nada: ni gasta un sello ni recibe el 409 de una
         # inspección completada, que haría al móvil dar por rechazada una foto que sí está
@@ -709,6 +719,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         # El manifiesto Merkle se congela al completar: no se admiten evidencias nuevas
         if inspeccion.estado == Inspeccion.Estado.COMPLETADA:
             return completada
+        if _tope_de_fotos(inspeccion):
+            return tope
 
         # La TSA se consulta antes del bloqueo para no retener la fila durante la llamada de red
         tsa_data = solicitar_sello_tiempo(hash_sha256)
@@ -725,6 +737,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 return self._respuesta_evidencia(previa, aviso, status.HTTP_200_OK)
             if estado == Inspeccion.Estado.COMPLETADA:
                 return completada
+            if _tope_de_fotos(inspeccion):
+                return tope
             evidencia = Evidencia.objects.create(
                 inspeccion=inspeccion,
                 foto=foto,
