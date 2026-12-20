@@ -82,8 +82,10 @@ function ProtectedRoute({ children, allowedRoles }) {
   const focoPendiente = useRef(false);
   const botonReintentar = useRef(null);
   const contenido = useRef(null);
+  // Si el rol lleva a la otra área, se espera a su pantalla: la ruta reutiliza esta instancia
+  const redirige = normalizedAllowed.length > 0 && !normalizedAllowed.includes(role);
   useEffect(() => {
-    if (!focoPendiente.current || isLoading) return;
+    if (!focoPendiente.current || isLoading || (redirige && !sinConexion)) return;
     focoPendiente.current = false;
     if (sinConexion) {
       botonReintentar.current?.focus();
@@ -94,7 +96,7 @@ function ProtectedRoute({ children, allowedRoles }) {
     if (!destino) return;
     if (!destino.hasAttribute("tabindex")) destino.setAttribute("tabindex", "-1");
     destino.focus();
-  }, [isLoading, sinConexion]);
+  }, [isLoading, sinConexion, redirige]);
 
   const reintentar = () => {
     focoPendiente.current = true;
@@ -136,7 +138,7 @@ function ProtectedRoute({ children, allowedRoles }) {
   }
 
   // Si el rol autenticado no está autorizado para la ruta, redirige a su panel.
-  if (normalizedAllowed.length > 0 && !normalizedAllowed.includes(role)) {
+  if (redirige) {
     if (role === "ADMINISTRADOR" || role === "ADMIN") {
       return <Navigate to="/" replace />;
     }
