@@ -69,7 +69,7 @@ export default function Login() {
             CheckIt
           </span>
           <p className="mt-1 text-sm text-slate-500">
-            Plataforma de inspecciones certificadas
+            Inspecciones con pruebas verificables
           </p>
         </div>
 

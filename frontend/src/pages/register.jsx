@@ -44,7 +44,7 @@ function Marco({ children }) {
             CheckIt
           </span>
           <p className="mt-1 text-sm text-slate-600">
-            Plataforma de inspecciones certificadas
+            Inspecciones con pruebas verificables
           </p>
         </div>
         {children}

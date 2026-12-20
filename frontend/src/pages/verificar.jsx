@@ -394,7 +394,7 @@ export default function Verificar() {
       <main className="w-full max-w-2xl mx-auto">
         <div className="text-center mb-8">
           <span className="text-3xl font-bold tracking-tight text-slate-900">CheckIt</span>
-          <p className="mt-1 text-sm text-slate-600">Plataforma de inspecciones certificadas</p>
+          <p className="mt-1 text-sm text-slate-600">Inspecciones con pruebas verificables</p>
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
