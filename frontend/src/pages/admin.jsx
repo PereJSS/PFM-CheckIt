@@ -113,6 +113,27 @@ export default function AdminPage() {
   // Tab activa del panel de administración.
   const [tab, setTab] = useState("inspecciones");
   useTituloPagina(PESTANAS.find((t) => t.id === tab).label);
+  const botonesPestana = useRef([]);
+  // Activación manual (WAI-ARIA): las flechas, Inicio y Fin solo mueven el foco; Intro o
+  // Espacio (el clic del botón) abren. Abrir un módulo desmonta el anterior, y una flecha
+  // pulsada sin querer perdería p. ej. el borrador de una plantilla.
+  // null = el foco del Tab está en la pestaña activa
+  const [indiceFoco, setIndiceFoco] = useState(null);
+  const indiceActivo = PESTANAS.findIndex((t) => t.id === tab);
+  const teclaEnPestana = (e, i) => {
+    const n = PESTANAS.length;
+    const destino = {
+      ArrowRight: (i + 1) % n,
+      ArrowLeft: (i - 1 + n) % n,
+      Home: 0,
+      End: n - 1,
+    }[e.key];
+    // Con modificadores son atajos del navegador (Alt+← = atrás, Ctrl+Fin…): no se tocan
+    if (destino === undefined || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    setIndiceFoco(destino);
+    botonesPestana.current[destino]?.focus();
+  };
 
   // ── Inspecciones ──────────────────────────────────────────────────────────
   const [inspections, setInspections] = useState([]);
@@ -503,23 +524,55 @@ export default function AdminPage() {
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-10">
-        {/* Pestañas */}
-        {/* Navegación principal entre módulos del panel. */}
-        <nav className="flex gap-1 mb-8 border-b border-slate-200">
-          {PESTANAS.map((t) => (
+        {/* Pestañas (patrón WAI-ARIA): solo la activa está en el orden del Tab; las
+            flechas, Inicio y Fin mueven el foco y la activan a la vez */}
+        <div
+          role="tablist"
+          aria-label="Módulos del panel"
+          // Al salir de la barra sin abrir otra, Tab vuelve a entrar por la activa
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setIndiceFoco(null);
+          }}
+          className="flex flex-wrap gap-1 mb-8 border-b border-slate-200"
+        >
+          {PESTANAS.map((t, i) => (
             <button
               key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 text-sm font-medium transition border-b-2 -mb-px ${
+              type="button"
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls="panel-modulo"
+              tabIndex={i === (indiceFoco ?? indiceActivo) ? 0 : -1}
+              ref={(el) => {
+                botonesPestana.current[i] = el;
+              }}
+              onClick={() => {
+                setTab(t.id);
+                setIndiceFoco(null);
+              }}
+              onKeyDown={(e) => teclaEnPestana(e, i)}
+              className={`px-4 py-2 text-sm font-medium transition border-b-2 -mb-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                 tab === t.id
-                  ? "border-blue-600 text-blue-600"
-                  : "border-transparent text-slate-500 hover:text-slate-800"
+                  ? "border-blue-600 text-blue-600 forced-colors:border-[Highlight]"
+                  : "border-transparent text-slate-500 hover:text-slate-800 forced-colors:border-[Canvas]"
               }`}
             >
               {t.label}
             </button>
           ))}
-        </nav>
+        </div>
+
+        {/* Un solo panel: los inactivos no están en el DOM y aria-controls no puede
+            apuntar a algo que no existe */}
+        <div
+          role="tabpanel"
+          id="panel-modulo"
+          aria-labelledby={`tab-${tab}`}
+          // Alcanzable con Tab aunque el módulo cargue o no tenga nada enfocable
+          tabIndex={0}
+          className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600"
+        >
 
         {/* ── TAB: Inspecciones ────────────────────────────────────────────── */}
         {tab === "inspecciones" && (
@@ -1184,6 +1237,7 @@ export default function AdminPage() {
         {/* ── TAB: Integraciones ───────────────────────────────────────────── */}
         {tab === "checklists" && <PlantillasPanel onCambio={cargarPlantillas} />}
         {tab === "integraciones" && <IntegracionesPanel />}
+        </div>
       </main>
     </div>
   );

@@ -117,6 +117,8 @@ export default function PlantillasPanel({ onCambio }) {
 
   return (
     <div className="flex flex-col gap-5">
+      {/* Como los demás módulos del panel: el h1 es el destino de la navegación por encabezados */}
+      <h1 className="text-2xl font-semibold text-slate-900">Checklists</h1>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500 max-w-2xl">
           Cada inspección copia la plantilla de su propiedad (o la de por defecto) al crearse. El operario no puede
