@@ -6,6 +6,7 @@ el manifiesto v2 (ADR-005), queda sellada junto con la descripción y la hora de
 """
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -21,6 +22,7 @@ from .tests import _make_image
 @patch('inspecciones.views.solicitar_sello_tiempo', return_value=None)
 class EstanciaEnSubidaTest(APITestCase):
     def setUp(self):
+        cache.clear()  # el límite de subidas por usuario cuenta en caché
         admin = User.objects.create_user(username='admin', password='Pass1234!', role=User.Role.ADMIN)
         self.op = User.objects.create_user(
             username='op', password='Pass1234!', role=User.Role.OPERARIO, administrador=admin,

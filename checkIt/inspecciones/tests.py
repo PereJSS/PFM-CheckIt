@@ -6,6 +6,7 @@ from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch, MagicMock
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import InMemoryStorage, default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -325,6 +326,7 @@ class InspeccionViewSetTest(APITestCase):
 
 class UploadEvidenceTest(APITestCase):
     def setUp(self):
+        cache.clear()  # el límite de subidas por usuario cuenta en caché
         self.admin = User.objects.create_user(
             username='admin', password='Pass1234!', role=User.Role.ADMIN
         )

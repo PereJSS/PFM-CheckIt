@@ -210,6 +210,8 @@ export function syncPendingEvidences(uploadFn) {
         resumen.failedCount += r.failedCount;
         resumen.rejected.push(...r.rejected);
         resumen.avisos.push(...r.avisos);
+        // Con el límite de peticiones alcanzado, otra vuelta solo recibiría más 429
+        if (r.limitada) break;
       } while (otraVuelta);
     } catch (e) {
       console.error("Falló una vuelta de la subida de fotos", e);
@@ -235,8 +237,9 @@ async function sincronizar(uploadFn, intentadas = new Set()) {
   let failedCount = 0;
   const rejected = [];
   const avisos = [];
+  let limitada = false;
 
-  for (const evidence of pending) {
+  for (const [i, evidence] of pending.entries()) {
     // Si la sesión cambia a mitad, lo que queda se subiría con la cuenta de otro
     if (getUsuarioIdGuardado() !== usuarioId) break;
     intentadas.add(evidence.id);
@@ -249,6 +252,12 @@ async function sincronizar(uploadFn, intentadas = new Set()) {
         // Se mantiene en IndexedDB para reintentar en la siguiente sincronización.
         failedCount += 1;
         avisarCola({ id: evidence.id, estado: "pendiente" });
+        if (error?.response?.status === 429) {
+          // Las que quedan tampoco entrarían: esperan al siguiente intento de la página
+          limitada = true;
+          failedCount += pending.length - i - 1;
+          break;
+        }
         continue;
       }
       // Se aparta (sin borrar la foto) para no reintentarla en cada sincronización
@@ -295,6 +304,7 @@ async function sincronizar(uploadFn, intentadas = new Set()) {
     total: pending.length,
     syncedCount,
     failedCount,
+    limitada,
     rejected,
     avisos,
   };

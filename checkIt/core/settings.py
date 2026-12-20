@@ -226,6 +226,8 @@ REST_FRAMEWORK = {
         'verificacion': config('VERIFICACION_THROTTLE_RATE', default='30/min'),
         # Cada paquete lee todas las fotos del storage: cuota propia y baja
         'paquete': config('PAQUETE_THROTTLE_RATE', default='10/hour'),
+        # Por usuario. Cada subida consulta la TSA; el móvil sube de una en una y reintenta
+        'evidencias': config('EVIDENCIAS_THROTTLE_RATE', default='60/min'),
         'auth_login': config('AUTH_LOGIN_THROTTLE_RATE', default='10/min'),
         'auth_register': config('AUTH_REGISTER_THROTTLE_RATE', default='5/min'),
         'auth_invitacion': config('AUTH_INVITACION_THROTTLE_RATE', default='10/min'),
@@ -325,6 +327,9 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2}
 # Reintentar la conexión al broker al arrancar el worker (comportamiento actual;
 # explícito para Celery 6, que dejará de usar broker_connection_retry al arrancar)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Tope de fotos por inspección: el manifiesto, el acta y el paquete las cargan todas
+EVIDENCIAS_MAX_POR_INSPECCION = config('EVIDENCIAS_MAX_POR_INSPECCION', default=300, cast=int)
 
 # Celery beat: re-sellado periódico de evidencias sin sello TSA (modo degradado)
 TSA_RESELLO_BATCH_SIZE = config('TSA_RESELLO_BATCH_SIZE', default=20, cast=int)
