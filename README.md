@@ -332,7 +332,7 @@ Una plantilla es `{"estancias": [{"nombre", "puntos": [{"texto", "requiere_foto"
 | GET       | /inspecciones/{id}/claim-report/        | Inicia generación de PDF (202) o descarga si ya está listo (200) | JWT (admin propietario) |
 | GET       | /inspecciones/{id}/claim-report-status/ | Estado del PDF: PENDIENTE / GENERANDO / LISTO / ERROR            | JWT (admin propietario) |
 | GET       | /inspecciones/{id}/paquete-probatorio/  | ZIP del expediente verificable sin CheckIt (409 si falta algo)   | JWT (admin propietario) |
-| POST      | /inspecciones/{id}/evidencias/          | Sube evidencia; el servidor calcula su SHA-256 y rechaza un `hash_sha256` que no coincida | JWT (operario asignado o admin propietario) |
+| POST      | /inspecciones/{id}/evidencias/          | Sube evidencia; el servidor calcula su SHA-256 y rechaza un `hash_sha256` que no coincida. Repetir el mismo envío (misma foto y mismos datos) devuelve `200` con la evidencia ya guardada, sin duplicarla | JWT (operario asignado o admin propietario) |
 
 ### Auditoría pública
 

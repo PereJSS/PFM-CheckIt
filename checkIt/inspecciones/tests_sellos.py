@@ -524,7 +524,7 @@ class ManifiestoAlCompletarTest(_ConInspeccion, APITestCase):
         self.client.force_authenticate(self.operario)
         resp = self.client.post(
             f'/api/v1/inspecciones/{self.inspeccion.pk}/evidencias/',
-            {'foto': _make_image(), 'hash_sha256': HASH_A}, format='multipart',
+            {'foto': _make_image()}, format='multipart',
         )
         self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
         self.assertFalse(Evidencia.objects.filter(inspeccion=self.inspeccion).exists())
