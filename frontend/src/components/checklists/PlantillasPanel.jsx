@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   borrarPlantilla,
   duplicarPlantilla,
@@ -7,7 +7,7 @@ import {
 } from "../../services/checklists";
 import { motivoDelRechazo } from "../../services/erroresSubida";
 import EditorPlantilla from "./EditorPlantilla";
-import { MODELOS } from "./modelosPlantilla";
+import { MODELOS, TITULO } from "./modelosPlantilla";
 
 const BASE_ACCION =
   "min-h-9 px-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
@@ -39,6 +39,43 @@ export default function PlantillasPanel({ onCambio }) {
         }),
     [],
   );
+
+  // Al cerrar el editor, el foco vuelve al botón que lo abrió («Editar …» o «Nueva
+  // plantilla»); si ya no existe (una nueva guardada, una borrada por otra persona),
+  // al encabezado. Sin esto caería en <body> (WCAG 2.4.3). El mensaje se pone con el
+  // listado ya montado: en una región viva que nace con texto no se anuncia.
+  const volverA = useRef(null);
+  const [vueltas, setVueltas] = useState(0);
+  const botonesEditar = useRef(new Map());
+  const botonNueva = useRef(null);
+  const tituloPanel = useRef(null);
+  const volver = (destino) => {
+    volverA.current = destino;
+    setVueltas((n) => n + 1);
+  };
+  useEffect(() => {
+    const v = volverA.current;
+    if (!v || editando) return;
+    volverA.current = null;
+    if (v.hecho) setHecho(v.hecho);
+    if (v.error) setError(v.error);
+    // Si el usuario ya está en otro control (p. ej. mientras se recargaba), no se le mueve
+    const activo = document.activeElement;
+    if (activo && activo !== document.body) return;
+    const boton = v.id != null ? botonesEditar.current.get(v.id) : v.nueva ? botonNueva.current : null;
+    (boton ?? tituloPanel.current)?.focus();
+  }, [editando, vueltas]);
+
+  // Los mensajes de antes no deben reaparecer al volver del editor
+  const abrirEditor = (plantilla) => {
+    setHecho(null);
+    setError(null);
+    setEditando(plantilla);
+  };
+  const cerrarEditor = () => {
+    setEditando(null);
+    setAvisoEditor(null);
+  };
 
   useEffect(() => {
     cargar();
@@ -85,8 +122,8 @@ export default function PlantillasPanel({ onCambio }) {
         if (fresca) {
           setEditando({ ...fresca });
         } else {
-          setEditando(null);
-          setError("La plantilla ya no existe: la ha borrado otra persona.");
+          cerrarEditor();
+          volver({ error: "La plantilla ya no existe: la ha borrado otra persona." });
         }
       })
       .catch((e) => {
@@ -100,14 +137,18 @@ export default function PlantillasPanel({ onCambio }) {
         key={`${editando.id ?? "nueva"}-${editando.version ?? 0}`}
         plantilla={editando}
         onGuardada={() => {
-          setEditando(null);
-          setAvisoEditor(null);
-          setHecho("Plantilla guardada.");
-          tras();
+          const { id } = editando;
+          cerrarEditor();
+          // El foco y el aviso esperan a la lista nueva (esta recarga, no otra en curso)
+          cargar()
+            .then(() => volver({ id, hecho: "Plantilla guardada." }))
+            .catch((e) => console.error("No se pudo volver al listado de plantillas", e));
+          onCambio?.();
         }}
         onCancelar={() => {
-          setEditando(null);
-          setAvisoEditor(null);
+          const { id } = editando;
+          cerrarEditor();
+          volver({ id, nueva: id == null });
         }}
         onRecargar={recargarYEditar}
         avisoExterno={avisoEditor}
@@ -118,13 +159,16 @@ export default function PlantillasPanel({ onCambio }) {
   return (
     <div className="flex flex-col gap-5">
       {/* Como los demás módulos del panel: el h1 es el destino de la navegación por encabezados */}
-      <h1 className="text-2xl font-semibold text-slate-900">Checklists</h1>
+      <h1 ref={tituloPanel} tabIndex={-1} className={TITULO}>
+        Checklists
+      </h1>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500 max-w-2xl">
           Cada inspección copia la plantilla de su propiedad (o la de por defecto) al crearse. El operario no puede
           finalizar sin marcar todos los puntos, y un daño necesita foto.
         </p>
         <button
+          ref={botonNueva}
           type="button"
           aria-expanded={eligiendoModelo}
           aria-controls="modelos-plantilla"
@@ -143,7 +187,7 @@ export default function PlantillasPanel({ onCambio }) {
               type="button"
               onClick={() => {
                 setEligiendoModelo(false);
-                setEditando({
+                abrirEditor({
                   nombre: m.id === "vacia" ? "" : m.nombre,
                   descripcion: "",
                   // Nunca por defecto sin pedirlo: activaría el checklist en todas las propiedades
@@ -182,7 +226,11 @@ export default function PlantillasPanel({ onCambio }) {
               </div>
               <div className="flex flex-wrap gap-1 text-sm font-medium">
                 <button type="button" aria-label={`Editar ${p.nombre}`}
-                  onClick={() => setEditando({ ...p })} className={ACCION}>
+                  ref={(el) => {
+                    if (el) botonesEditar.current.set(p.id, el);
+                    else botonesEditar.current.delete(p.id);
+                  }}
+                  onClick={() => abrirEditor({ ...p })} className={ACCION}>
                   Editar
                 </button>
                 <button type="button" aria-label={`Duplicar ${p.nombre}`}

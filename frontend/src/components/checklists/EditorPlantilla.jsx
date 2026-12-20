@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { crearPlantilla, guardarPlantilla } from "../../services/checklists";
 import { motivoDelRechazo } from "../../services/erroresSubida";
+import { TITULO } from "./modelosPlantilla";
 
 let ultimaClave = 0;
 const nuevaClave = () => ++ultimaClave;
@@ -63,6 +64,12 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
       enfocar.current = null;
     }
   };
+  // Al abrir (o recargar) el editor, el botón que lo abrió ya no existe: el foco va a su
+  // encabezado. Va antes que el del aviso, que lo sustituye si hay algo que decir
+  const titulo = useRef(null);
+  useEffect(() => {
+    titulo.current?.focus();
+  }, []);
   useEffect(() => {
     if (conflicto || errores.length > 0 || avisoExterno) alerta.current?.focus();
   }, [conflicto, errores, avisoExterno]);
@@ -109,7 +116,12 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
   };
 
   return (
-    <form onSubmit={guardar} className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
+    <h1 id="titulo-editor-plantilla" ref={titulo} tabIndex={-1} className={TITULO}>
+      {plantilla.id ? `Editar la plantilla «${plantilla.nombre}»` : "Nueva plantilla"}
+    </h1>
+    <form onSubmit={guardar} aria-labelledby="titulo-editor-plantilla"
+      className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col gap-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="plantilla-nombre" className="block text-xs font-medium text-slate-500 mb-1">
@@ -261,5 +273,6 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
         </button>
       </div>
     </form>
+    </div>
   );
 }
