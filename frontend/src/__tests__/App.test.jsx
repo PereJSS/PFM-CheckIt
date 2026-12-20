@@ -136,6 +136,30 @@ describe("ProtectedRoute: foco tras «Reintentar»", () => {
     await waitFor(() => expect(document.activeElement).toBe(pagina.parentElement));
   });
 
+  it("si el rol lleva a la otra área, el foco va al encabezado de esa pantalla", async () => {
+    window.history.pushState({}, "", "/");
+    // Sin rol recordado sale «Reintentar»; luego entra como operario y lo lleva a /operario
+    api.get.mockRejectedValueOnce(sinRed()).mockResolvedValueOnce({ data: { role: "OPERARIO" } });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    const titulo = await screen.findByRole("heading", { name: "Página del operario" });
+    expect(window.location.pathname).toBe("/operario");
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+  });
+
+  it("una redirección por rol sin pulsar «Reintentar» no mueve el foco", async () => {
+    window.history.pushState({}, "", "/");
+    api.get.mockResolvedValue({ data: { role: "OPERARIO" } });
+    // Salvaguarda: el arreglo del foco tras una redirección no debe enfocar sin pulsación
+    const enfocar = vi.spyOn(HTMLElement.prototype, "focus");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Página del operario" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/operario");
+    expect(enfocar).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+    enfocar.mockRestore();
+  });
+
   it("en la primera carga no mueve el foco", async () => {
     api.get.mockRejectedValue(sinRed());
     render(<App />);
