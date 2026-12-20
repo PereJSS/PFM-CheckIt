@@ -67,10 +67,60 @@ describe("ChecklistFlow", () => {
     const { onMarcar } = pintar();
     await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));
     const nota = within(screen.getByRole("group", { name: "Encimera" })).getByLabelText(/Nota/);
-    expect(nota.maxLength).toBe(1000);
+    expect(nota.hasAttribute("maxlength")).toBe(false);
     fireEvent.blur(nota);
     expect(onMarcar).not.toHaveBeenCalled();
     await userEvent.type(nota, "Quemadura");
+    fireEvent.blur(nota);
+    expect(onMarcar).toHaveBeenCalledWith(checklist.estancias[0].puntos[0], { nota: "Quemadura" });
+  });
+
+  it("una nota de más de 1000 caracteres no se guarda y dice por qué; corregida, sí", async () => {
+    const { onMarcar } = pintar();
+    await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));
+    const encimera = within(screen.getByRole("group", { name: "Encimera" }));
+    const nota = encimera.getByLabelText(/Nota/);
+    fireEvent.change(nota, { target: { value: "a".repeat(1001) } });
+    fireEvent.blur(nota);
+    expect(onMarcar).not.toHaveBeenCalled();
+    // Aviso cortés (role=status): al tabular no corta el anuncio del siguiente control
+    const alerta = encimera.getByText(/La nota no se ha guardado: .*más de 1000 caracteres/);
+    expect(alerta.closest('[role="status"]')).toBeTruthy();
+    expect(nota.getAttribute("aria-invalid")).toBe("true");
+    expect(nota.getAttribute("aria-describedby")).toContain(alerta.id);
+    // Al escribir algo válido, el error se va sin esperar a salir del campo
+    fireEvent.change(nota, { target: { value: "a".repeat(999) } });
+    expect(encimera.queryByText(/La nota no se ha guardado/)).toBeNull();
+    expect(nota.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.change(nota, { target: { value: "a".repeat(1000) } });
+    fireEvent.blur(nota);
+    expect(onMarcar).toHaveBeenCalledWith(checklist.estancias[0].puntos[0], { nota: "a".repeat(1000) });
+    expect(nota.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("el error de la nota se va al deshacerla hasta lo guardado, sin guardar nada", async () => {
+    const { onMarcar } = pintar();
+    await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));
+    const encimera = within(screen.getByRole("group", { name: "Encimera" }));
+    const nota = encimera.getByLabelText(/Nota/);
+    fireEvent.change(nota, { target: { value: "a".repeat(1001) } });
+    fireEvent.blur(nota);
+    expect(encimera.getByText(/La nota no se ha guardado/)).toBeTruthy();
+    fireEvent.change(nota, { target: { value: "a".repeat(1002) } });
+    fireEvent.change(nota, { target: { value: "" } });
+    fireEvent.blur(nota);
+    expect(encimera.queryByText(/La nota no se ha guardado/)).toBeNull();
+    expect(nota.getAttribute("aria-invalid")).not.toBe("true");
+    expect(onMarcar).not.toHaveBeenCalled();
+  });
+
+  it("la nota se guarda sin caracteres invisibles", async () => {
+    const { onMarcar } = pintar();
+    await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));
+    const nota = within(screen.getByRole("group", { name: "Encimera" })).getByLabelText(/Nota/);
+    fireEvent.change(nota, { target: { value: "Quema\u200bdura\u202e" } });
+    expect(nota.value).toBe("Quemadura");
+    expect(screen.getByText(/Se han quitado caracteres invisibles/).closest('[role="status"]')).toBeTruthy();
     fireEvent.blur(nota);
     expect(onMarcar).toHaveBeenCalledWith(checklist.estancias[0].puntos[0], { nota: "Quemadura" });
   });

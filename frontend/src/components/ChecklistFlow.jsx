@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DESCRIPCION_MAX } from "../services/formularioEvidencia";
+import { limpiarDescripcion, motivoDescripcionNoValida } from "../services/formularioEvidencia";
 import { RESULTADOS, progreso } from "../services/checklists";
 import TiraFotos from "./TiraFotos";
 
@@ -15,9 +15,13 @@ function Punto({ punto, estancia, fotosPendientes, fotosLocales = [], onMarcar, 
   // El padre remonta este punto cuando cambia la nota guardada (key), así que el campo
   // siempre parte de lo guardado: tras deshacer una marca no queda texto que no se guardó
   const [nota, setNota] = useState(punto.nota || "");
+  // Misma regla que el servidor: los invisibles se quitan (avisando) y el tope se mira al salir
+  const [notaLimpiada, setNotaLimpiada] = useState(false);
+  const [errorNota, setErrorNota] = useState(null);
   const fotos = (punto.evidencias?.length || 0) + (fotosPendientes[punto.id] || 0);
   const tituloId = `punto-${punto.id}`;
   const fotosId = `punto-${punto.id}-fotos`;
+  const notaId = `nota-${punto.id}`;
   const faltaFoto = fotos === 0 && punto.resultado === "DANO";
 
   return (
@@ -58,20 +62,47 @@ function Punto({ punto, estancia, fotosPendientes, fotosLocales = [], onMarcar, 
         </div>
 
         <div>
-          <label htmlFor={`nota-${punto.id}`} className="block text-xs font-medium text-slate-600 mb-1">
+          <label htmlFor={notaId} className="block text-xs font-medium text-slate-600 mb-1">
             Nota (opcional)
           </label>
+          {/* Sin maxLength: cuenta un emoji como dos; el tope lo mira motivoDescripcionNoValida */}
           <textarea
-            id={`nota-${punto.id}`}
+            id={notaId}
             value={nota}
-            maxLength={DESCRIPCION_MAX}
             disabled={deshabilitado}
-            onChange={(e) => setNota(e.target.value)}
-            onBlur={() => {
-              if (nota !== (punto.nota || "")) onMarcar(punto, { nota });
+            aria-invalid={errorNota ? "true" : undefined}
+            aria-describedby={
+              [errorNota && `${notaId}-error`, notaLimpiada && `${notaId}-limpiada`].filter(Boolean).join(" ") ||
+              undefined
+            }
+            onChange={(e) => {
+              const texto = limpiarDescripcion(e.target.value);
+              if (texto !== e.target.value) setNotaLimpiada(true);
+              setNota(texto);
+              // El error sigue al texto: corregido, se va sin esperar a salir del campo
+              if (errorNota) setErrorNota(motivoDescripcionNoValida(texto));
             }}
-            className="w-full px-3 py-2 rounded-lg border border-slate-500 text-sm min-h-16"
+            onBlur={() => {
+              // El error se recalcula siempre: también se va si se deshace hasta lo guardado
+              const motivo = motivoDescripcionNoValida(nota);
+              setErrorNota(motivo);
+              if (!motivo && nota !== (punto.nota || "")) onMarcar(punto, { nota });
+            }}
+            className={`w-full px-3 py-2 rounded-lg border border-slate-500 text-sm min-h-16 ${FOCO}`}
           />
+          {/* Región cortés siempre montada: se anuncia sin cortar al control siguiente al tabular */}
+          <div role="status">
+            {errorNota && (
+              <p id={`${notaId}-error`} className="mt-1 text-xs font-medium text-red-700">
+                La nota no se ha guardado: {errorNota}
+              </p>
+            )}
+            {notaLimpiada && (
+              <p id={`${notaId}-limpiada`} className="mt-1 text-xs text-slate-700">
+                Se han quitado caracteres invisibles que el servidor no acepta.
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2">
