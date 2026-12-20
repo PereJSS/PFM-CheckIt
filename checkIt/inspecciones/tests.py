@@ -383,7 +383,8 @@ class UploadEvidenceTest(APITestCase):
         for del_cliente in ('IMG 0001 cocina.JPG', 'pagina.html', 'x.exe', 'sin_extension', 'a' * 40 + '.' + 'b' * 80):
             with self.subTest(del_cliente=del_cliente):
                 respuesta = self.client.post(
-                    self._url(self.insp.pk), {'foto': _make_image(del_cliente)}, format='multipart',
+                    self._url(self.insp.pk), {'foto': _make_image(del_cliente), 'descripcion': del_cliente},
+                    format='multipart',
                 )
                 self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
                 nombre = Evidencia.objects.latest('pk').foto.name
@@ -412,8 +413,10 @@ class UploadEvidenceTest(APITestCase):
         depender de exists() (HEAD y PUT no son atómicos) ni del que manda el cliente."""
         self.client.force_authenticate(user=self.op)
         with patch.object(StorageWorm, 'get_available_name', side_effect=lambda nombre, max_length=None: nombre):
-            for _ in range(2):
-                respuesta = self.client.post(self._url(self.insp.pk), {'foto': _make_image()}, format='multipart')
+            for descripcion in ('una', 'otra'):  # idénticas serían un reenvío
+                respuesta = self.client.post(
+                    self._url(self.insp.pk), {'foto': _make_image(), 'descripcion': descripcion}, format='multipart',
+                )
                 self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
         nombres = set(Evidencia.objects.values_list('foto', flat=True))
         self.assertEqual(len(nombres), 2)

@@ -269,6 +269,32 @@ def _id_entero(valor):
     return valor
 
 
+def _resolver_punto(inspeccion, pedido):
+    """Punto del checklist que documenta una foto (opcional). Devuelve (punto, aviso)."""
+    if pedido in (None, ''):
+        return None, None
+    pk = _id_entero(pedido)
+    punto = None
+    if pk is not None:
+        punto = PuntoInspeccion.objects.select_related('estancia').filter(pk=pk, inspeccion=inspeccion).first()
+    if punto is None:
+        # Sin 400: el móvil apartaría la foto, que es la prueba. Se guarda sin enlazar
+        return None, "El punto indicado no es de esta inspección: la foto se guardó sin enlazar a ningún punto."
+    return punto, None
+
+
+def _foto_ya_guardada(inspeccion, punto, estancia, **declarado):
+    """La evidencia que dejó un envío anterior de esta misma foto, o None. Si el móvil pierde
+    la respuesta, su cola la reenvía tal cual. Tienen que coincidir todos los datos: la misma
+    imagen en otro punto o con otra descripción es otra evidencia."""
+    return Evidencia.objects.filter(
+        inspeccion=inspeccion,
+        punto=punto,
+        estancia=punto.estancia.nombre if punto else estancia,
+        **declarado,
+    ).order_by('pk').first()
+
+
 def _plantilla_propia(valor, usuario):
     """(plantilla, error) para el campo opcional `plantilla` de una petición del admin."""
     pk = _id_entero(valor)
@@ -609,7 +635,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='evidencias')
     def upload_evidence(self, request, pk=None):
-        """POST /api/v1/inspecciones/{id}/evidencias/"""
+        """POST /api/v1/inspecciones/{id}/evidencias/ (repetir el mismo envío no duplica la foto)"""
         inspeccion = self.get_object()
         usuario = request.user
 
@@ -629,13 +655,6 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         # El operario asignado sí sube fotos (igual que puede completarla); el admin, solo tras reasignarla
         if inspeccion.operario_id != usuario.pk and _operario_ajeno(inspeccion.operario, usuario):
             return Response({"error": ERROR_OPERARIO_AJENO}, status=status.HTTP_400_BAD_REQUEST)
-
-        # El manifiesto Merkle se congela al completar: no se admiten evidencias nuevas
-        if inspeccion.estado == Inspeccion.Estado.COMPLETADA:
-            return Response(
-                {"error": "La inspección ya está completada; no admite más evidencias."},
-                status=status.HTTP_409_CONFLICT,
-            )
 
         foto = request.FILES.get('foto')
         file_error = _validate_evidence_file(foto)
@@ -671,52 +690,63 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         estancia, error = _estancia(request.data.get('estancia'))
         if error:
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
-        # Punto del checklist que documenta la foto (se resuelve con la inspección bloqueada:
-        # reemplazar el checklist a la vez no deja la foto apuntando a un punto borrado)
-        punto_pedido = request.data.get('punto')
-        quiere_punto = punto_pedido not in (None, '')
-        punto, aviso = None, None
         descripcion, error = _descripcion(request.data.get('descripcion'))
         if error:
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+        punto_pedido = request.data.get('punto')
+        declarado = {'hash_sha256': hash_sha256, 'capturada_en': capturada_en, 'descripcion': descripcion}
+        completada = Response(
+            {"error": "La inspección ya está completada; no admite más evidencias."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+        # Un reenvío se reconoce antes que nada: ni gasta un sello ni recibe el 409 de una
+        # inspección completada, que haría al móvil dar por rechazada una foto que sí está
+        punto, aviso = _resolver_punto(inspeccion, punto_pedido)
+        previa = _foto_ya_guardada(inspeccion, punto, estancia, **declarado)
+        if previa:
+            return self._respuesta_evidencia(previa, aviso, status.HTTP_200_OK)
+        # El manifiesto Merkle se congela al completar: no se admiten evidencias nuevas
+        if inspeccion.estado == Inspeccion.Estado.COMPLETADA:
+            return completada
+
         # La TSA se consulta antes del bloqueo para no retener la fila durante la llamada de red
-        tsa_data = solicitar_sello_tiempo(hash_sha256) if hash_sha256 else None
+        tsa_data = solicitar_sello_tiempo(hash_sha256)
 
         with transaction.atomic():
             # Mismo bloqueo que congelar_manifiesto: o la evidencia entra antes del
             # congelado y queda en el manifiesto, o ve la inspección completada
             estado = Inspeccion.objects.select_for_update().values_list('estado', flat=True).get(pk=inspeccion.pk)
+            # Se repite con la inspección bloqueada: reemplazar el checklist a la vez no deja
+            # la foto apuntando a un punto borrado, y el primer envío pudo acabar entretanto
+            punto, aviso = _resolver_punto(inspeccion, punto_pedido)
+            previa = _foto_ya_guardada(inspeccion, punto, estancia, **declarado)
+            if previa:
+                return self._respuesta_evidencia(previa, aviso, status.HTTP_200_OK)
             if estado == Inspeccion.Estado.COMPLETADA:
-                return Response(
-                    {"error": "La inspección ya está completada; no admite más evidencias."},
-                    status=status.HTTP_409_CONFLICT,
-                )
-            if quiere_punto:
-                punto_pk = _id_entero(punto_pedido)
-                if punto_pk is not None:
-                    punto = PuntoInspeccion.objects.select_related('estancia').filter(
-                        pk=punto_pk, inspeccion=inspeccion,
-                    ).first()
-                if punto is None:
-                    # Sin 400: el móvil apartaría la foto, que es la prueba. Se guarda sin enlazar
-                    aviso = "El punto indicado no es de esta inspección: la foto se guardó sin enlazar a ningún punto."
-                else:
-                    estancia = punto.estancia.nombre
+                return completada
             evidencia = Evidencia.objects.create(
                 inspeccion=inspeccion,
                 foto=foto,
-                descripcion=descripcion,
-                estancia=estancia,
+                estancia=punto.estancia.nombre if punto else estancia,
                 punto=punto,
-                hash_sha256=hash_sha256,
-                capturada_en=capturada_en,
+                **declarado,
                 tsa_timestamp=tsa_data.get('timestamp') if tsa_data else None,
                 tsa_token=tsa_data.get('token') if tsa_data else None,
             )
 
+        if aviso:
+            logger.warning(
+                "Foto %s de la inspección %s guardada sin punto: punto pedido %r no válido (usuario %s)",
+                evidencia.pk, inspeccion.pk, str(punto_pedido)[:40], usuario.pk,
+            )
+        return self._respuesta_evidencia(evidencia, aviso, status.HTTP_201_CREATED)
+
+    def _respuesta_evidencia(self, evidencia, aviso, codigo):
+        """Cuerpo de la subida: 201 si la foto es nueva, 200 si ya estaba guardada (reenvío)."""
         datos = {
             "id": evidencia.pk,
-            "inspeccion": inspeccion.pk,
+            "inspeccion": evidencia.inspeccion_id,
             "descripcion": evidencia.descripcion,
             "estancia": evidencia.estancia,
             "punto": evidencia.punto_id,
@@ -730,12 +760,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         }
         if aviso:
             datos["aviso"] = aviso
-            logger.warning(
-                "Foto %s de la inspección %s guardada sin punto: punto pedido %r no válido (usuario %s)",
-                evidencia.pk, inspeccion.pk, str(punto_pedido)[:40], usuario.pk,
-            )
-        return Response(datos, status=status.HTTP_201_CREATED)
-
+        return Response(datos, status=codigo)
 
     def _puede_escribir(self, inspeccion, usuario):
         """Operario asignado o administrador dueño (como en la subida de fotos)."""

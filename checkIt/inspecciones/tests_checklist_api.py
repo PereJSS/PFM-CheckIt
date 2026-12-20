@@ -329,7 +329,7 @@ class FotoDeUnPuntoTest(BaseChecklistApi):
         ajeno = PuntoInspeccion.objects.filter(inspeccion=otra).first()
         for valor in (ajeno.pk, 999999, 'abc', str(10 ** 30)):
             with self.subTest(valor=valor), self.assertLogs('inspecciones.views', level='WARNING'):
-                resp = self._foto(punto=valor)
+                resp = self._foto(punto=valor, descripcion=f'Con punto {valor}')
                 self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
                 self.assertIn('aviso', resp.data)
                 self.assertIsNone(Evidencia.objects.get(pk=resp.data['id']).punto)
