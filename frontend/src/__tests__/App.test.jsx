@@ -167,3 +167,14 @@ describe("ProtectedRoute: foco tras «Reintentar»", () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+describe("ruta desconocida", () => {
+  it("muestra la página 404 sin cerrar la sesión ni llevar al login", async () => {
+    window.history.pushState({}, "", "/no-existe");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Esta página no existe" })).toBeTruthy();
+    expect(screen.queryByText("Página de login")).toBeNull();
+    expect(window.location.pathname).toBe("/no-existe");
+    expect(sessionStorage.getItem("access_token")).toBe("a");
+  });
+});
