@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -96,6 +96,106 @@ describe("PlantillasPanel: avisos", () => {
     await userEvent.click((await fila("Coche")).getByRole("button", { name: /^Borrar/ }));
     const aviso = await screen.findByText(/No se pudo completar la acción/);
     expect(aviso.textContent).not.toMatch(/foto/);
+  });
+});
+
+// Al abrir o cerrar el editor desaparece el botón pulsado: sin esto el foco caería en <body>
+describe("PlantillasPanel: foco al abrir y cerrar el editor", () => {
+  const titulo = (nombre) => screen.getByRole("heading", { level: 1, name: nombre });
+
+  it("al editar, el foco va al encabezado del editor; al cancelar, vuelve a «Editar»", async () => {
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Vivienda")).getByRole("button", { name: "Editar Vivienda" }));
+    expect(document.activeElement).toBe(titulo("Editar la plantilla «Vivienda»"));
+    // El formulario lleva el nombre del encabezado
+    expect(screen.getByRole("form", { name: "Editar la plantilla «Vivienda»" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Editar Vivienda" }));
+  });
+
+  it("una nueva: el foco va a «Nueva plantilla» del editor; al cancelar, al botón que la abrió", async () => {
+    render(<PlantillasPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nueva plantilla" }));
+    await userEvent.click(screen.getByRole("button", { name: /Vehículo/ }));
+    expect(document.activeElement).toBe(titulo("Nueva plantilla"));
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nueva plantilla" }));
+  });
+
+  it("al guardar una existente, tras recargar se anuncia y el foco vuelve a su «Editar»", async () => {
+    ck.guardarPlantilla.mockResolvedValue({ ...COCHE, version: 3 });
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Coche")).getByRole("button", { name: "Editar Coche" }));
+    let devolverLista;
+    ck.listarPlantillas.mockReturnValue(new Promise((r) => (devolverLista = r)));
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    // La región de estado ya está montada y vacía: un texto que nace con ella no se anuncia
+    const estado = await screen.findByRole("status");
+    expect(estado.textContent).toBe("");
+    await act(async () => devolverLista([VIVIENDA, { ...COCHE, version: 3 }]));
+    expect(estado.textContent).toBe("Plantilla guardada.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Editar Coche" }));
+  });
+
+  it("si mientras recarga el usuario ya se movió, no le roba el foco", async () => {
+    ck.guardarPlantilla.mockResolvedValue({ ...COCHE, version: 3 });
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Coche")).getByRole("button", { name: "Editar Coche" }));
+    let devolverLista;
+    ck.listarPlantillas.mockReturnValue(new Promise((r) => (devolverLista = r)));
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    const nueva = await screen.findByRole("button", { name: "Nueva plantilla" });
+    nueva.focus();
+    await act(async () => devolverLista([VIVIENDA, COCHE]));
+    expect(screen.getByText("Plantilla guardada.")).toBeTruthy();
+    expect(document.activeElement).toBe(nueva);
+  });
+
+  it("al abrir otra y cancelar no reaparece el «Plantilla guardada.» de antes", async () => {
+    ck.guardarPlantilla.mockResolvedValue({ ...COCHE, version: 3 });
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Coche")).getByRole("button", { name: "Editar Coche" }));
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    expect(await screen.findByText("Plantilla guardada.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Editar Vivienda" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByText("Plantilla guardada.")).toBeNull();
+  });
+
+  it("si al recargar la plantilla ya no existe, lo dice y el foco va al encabezado", async () => {
+    ck.guardarPlantilla.mockRejectedValue({ response: { status: 409, data: { error: "Ha cambiado.", version: 5 } } });
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Coche")).getByRole("button", { name: "Editar Coche" }));
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    ck.listarPlantillas.mockResolvedValue([VIVIENDA]);
+    await userEvent.click(await screen.findByRole("button", { name: "Recargar" }));
+    const alerta = await screen.findByText(/ya no existe/);
+    expect(alerta.closest('[role="alert"]')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(titulo("Checklists")));
+  });
+
+  it("al guardar una nueva, el foco va al encabezado «Checklists»", async () => {
+    ck.crearPlantilla.mockResolvedValue({ id: 9, nombre: "Vehículo", por_defecto: false });
+    render(<PlantillasPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nueva plantilla" }));
+    await userEvent.click(screen.getByRole("button", { name: /Vehículo/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    expect(await screen.findByText("Plantilla guardada.")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(titulo("Checklists")));
+  });
+
+  it("si la plantilla ya no está en la lista, el foco va al encabezado «Checklists»", async () => {
+    render(<PlantillasPanel />);
+    await userEvent.click((await fila("Coche")).getByRole("button", { name: "Editar Coche" }));
+    // La recarga tarda (red real): el foco espera a la lista nueva, donde Coche ya no está
+    let devolverLista;
+    ck.listarPlantillas.mockReturnValue(new Promise((r) => (devolverLista = r)));
+    ck.guardarPlantilla.mockResolvedValue({ ...COCHE, version: 3 });
+    await userEvent.click(screen.getByRole("button", { name: "Guardar plantilla" }));
+    await act(async () => devolverLista([VIVIENDA]));
+    expect(screen.getByText("Plantilla guardada.")).toBeTruthy();
+    expect(screen.queryByText("Coche")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(titulo("Checklists")));
   });
 });
 
