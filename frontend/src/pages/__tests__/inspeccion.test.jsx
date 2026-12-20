@@ -28,6 +28,11 @@ const rechazada = {
   rechazada: true,
 };
 const sinNada = { total: 0, syncedCount: 0, failedCount: 0, rejected: [] };
+// La app vuelve a primer plano (o se va): dispara la sincronización
+const cambiarVisibilidad = (estado) => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(estado);
+  document.dispatchEvent(new Event("visibilitychange"));
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,6 +74,38 @@ describe("InspectionPage: fotos rechazadas por el servidor", () => {
     await waitFor(() =>
       expect(screen.queryByText(/no admite más evidencias/)).toBeNull(),
     );
+    // El aviso desaparece con el botón: el foco va al encabezado y no se pierde en <body>
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" })),
+    );
+    expect(screen.getByText("No quedan fotos rechazadas en este móvil.").closest('[role="status"]')).toBeTruthy();
+  });
+
+  it("«No quedan fotos rechazadas» se va si vuelve a haber alguna", async () => {
+    offline.getRejectedEvidences.mockResolvedValue([rechazada]);
+    render(<InspectionPage />);
+    const boton = await screen.findByRole("button", { name: /Descartar/ });
+    offline.getRejectedEvidences.mockResolvedValue([]);
+    await userEvent.click(boton);
+    expect(await screen.findByText("No quedan fotos rechazadas en este móvil.")).toBeTruthy();
+
+    offline.getRejectedEvidences.mockResolvedValue([{ ...rechazada, id: 9 }]);
+    offline.syncPendingEvidences.mockResolvedValue({ ...sinNada, total: 1, rejected: [{ id: 9 }] });
+    cambiarVisibilidad("visible");
+    expect(await screen.findByText(/no admite más evidencias/)).toBeTruthy();
+    expect(screen.queryByText("No quedan fotos rechazadas en este móvil.")).toBeNull();
+  });
+
+  it("si quedan más, el foco va al aviso de las rechazadas", async () => {
+    offline.getRejectedEvidences.mockResolvedValue([rechazada, { ...rechazada, id: 4, room: "Baño" }]);
+    render(<InspectionPage />);
+    const boton = await screen.findByRole("button", { name: /Descartar la foto 1 de 2/ });
+    offline.getRejectedEvidences.mockResolvedValue([{ ...rechazada, id: 4, room: "Baño" }]);
+    await userEvent.click(boton);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: /no aceptó una foto/ })),
+    );
+    expect(screen.queryByText("No quedan fotos rechazadas en este móvil.")).toBeNull();
   });
 
   it("si no se confirma, no la borra", async () => {
@@ -102,6 +139,9 @@ describe("InspectionPage: fotos rechazadas por el servidor", () => {
     await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByText(/no admite más evidencias/)).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" })),
     );
   });
 
@@ -186,11 +226,6 @@ describe("InspectionPage: cerrar sesión", () => {
 });
 
 describe("InspectionPage: sincronizar al volver a la app (#15)", () => {
-  const cambiarVisibilidad = (estado) => {
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue(estado);
-    document.dispatchEvent(new Event("visibilitychange"));
-  };
-
   it("al volver a primer plano sube lo pendiente; al irse no", async () => {
     offline.getRejectedEvidences.mockResolvedValue([]);
     const { unmount } = render(<InspectionPage />);
@@ -262,6 +297,10 @@ describe("InspectionPage: corregir la descripción de una foto rechazada", () =>
     expect(offline.reintentarEvidencia).toHaveBeenCalledWith(3, { description: "Grieta corregida" });
     await waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    // Era la última: el foco va al encabezado de la pantalla
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" })),
+    );
   });
 
   it("lo invisible pegado al editar también se quita antes de guardar", async () => {

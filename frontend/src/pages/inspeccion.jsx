@@ -55,6 +55,8 @@ const subirGuardada = (evidence) =>
 
 // Si quedan fotos sin subir (servidor caído, red que va y viene), otro intento al rato
 const REINTENTO_MS = 30000;
+// Aviso al quitar la última rechazada (descartada, reintentada o corregida)
+const NO_QUEDAN_RECHAZADAS = "No quedan fotos rechazadas en este móvil.";
 
 export default function InspectionPage() {
   // Estado principal de la pantalla del operario.
@@ -82,6 +84,8 @@ export default function InspectionPage() {
   // Solo vale la última lectura: una anterior podría traer una foto ya descartada
   const ultimaLectura = useRef(0);
   const tituloRechazadas = useRef(null);
+  // h1 de la pantalla (listado o detalle): adonde va el foco si desaparece el aviso
+  const tituloPagina = useRef(null);
 
   const cargarRechazadas = () => {
     const lectura = ++ultimaLectura.current;
@@ -89,10 +93,15 @@ export default function InspectionPage() {
       .then((lista) => {
         if (montada.current && lectura === ultimaLectura.current) {
           setRechazadas(lista);
+          // Si vuelve a haber alguna, el «no quedan» de antes ya no es verdad; además,
+          // así la próxima vez cambia el texto y se vuelve a anunciar
+          if (lista.length > 0) setSyncInfo((s) => (s === NO_QUEDAN_RECHAZADAS ? null : s));
           // Si la que se corregía ya no está (descartada, reenviada…), se olvida: si
           // vuelve a la lista no debe reabrirse con el texto de entonces
           setCorrigiendo((c) => (c && lista.some((r) => r.id === c.id) ? c : null));
+          return lista;
         }
+        return null;
       })
       .catch((e) => {
         // Se deja la lista que había: vaciarla escondería fotos que siguen en el móvil
@@ -181,6 +190,17 @@ export default function InspectionPage() {
         }
       });
 
+  // Tras quitar una rechazada, el botón pulsado desaparece: el foco va al aviso si sigue
+  // en pantalla y, si era la última, al encabezado (si no, caería en <body>) avisando
+  const enfocarTrasRechazada = (lista) => {
+    if (lista?.length === 0) {
+      setSyncInfo(NO_QUEDAN_RECHAZADAS);
+      tituloPagina.current?.focus();
+    } else {
+      tituloRechazadas.current?.focus();
+    }
+  };
+
   const descartar = async (r) => {
     const confirmado = window.confirm(
       `¿Descartar la foto de ${r.room || "sin estancia"}? Se borrará de este móvil y no se podrá recuperar.`,
@@ -193,9 +213,7 @@ export default function InspectionPage() {
       setAvisoLocal("No se pudo descartar la foto. Inténtalo de nuevo.");
       return;
     }
-    await cargarRechazadas();
-    // El botón pulsado desaparece: el foco vuelve al aviso si sigue en pantalla
-    tituloRechazadas.current?.focus();
+    enfocarTrasRechazada(await cargarRechazadas());
   };
 
   // Para rechazos que ya no aplican (p. ej. un permiso que se arregló)
@@ -207,8 +225,7 @@ export default function InspectionPage() {
       setAvisoLocal("No se pudo reintentar la foto. Inténtalo de nuevo.");
       return;
     }
-    await cargarRechazadas();
-    tituloRechazadas.current?.focus();
+    enfocarTrasRechazada(await cargarRechazadas());
     sincronizar();
   };
 
@@ -257,8 +274,7 @@ export default function InspectionPage() {
       return;
     }
     actualizarCorreccion(id, null);
-    await cargarRechazadas();
-    tituloRechazadas.current?.focus();
+    enfocarTrasRechazada(await cargarRechazadas());
     sincronizar();
   };
 
@@ -485,7 +501,11 @@ export default function InspectionPage() {
             el foco al entrar tras «Reintentar» (ProtectedRoute) */}
         {!seleccionada && (
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-slate-900">
+            <h1
+              ref={tituloPagina}
+              tabIndex={-1}
+              className="text-2xl font-semibold text-slate-900 focus:outline-none"
+            >
               Mis inspecciones
             </h1>
             <p className="mt-1 text-sm text-slate-500">
@@ -505,7 +525,11 @@ export default function InspectionPage() {
               <>
                 <div className="mb-6 flex items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-xl font-semibold text-slate-900">
+                    <h1
+                      ref={tituloPagina}
+                      tabIndex={-1}
+                      className="text-xl font-semibold text-slate-900 focus:outline-none"
+                    >
                       {seleccionada.propiedad_nombre} · #{seleccionada.id}
                     </h1>
                     <p className="mt-1 text-sm text-slate-500">
