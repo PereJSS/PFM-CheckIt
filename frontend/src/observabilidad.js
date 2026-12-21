@@ -16,6 +16,17 @@ export function sinDatosPrivados(evento) {
 // Las trazas van como spans sueltos (v11): sin parámetros en las URL ni datos del usuario.
 // Un atributo puede venir como valor suelto o como { value, unit }
 export function spanSinDatos(span) {
+  try {
+    limpiarSpan(span);
+  } catch {
+    // Si esto lanzara, el SDK enviaría el span sin limpiar
+    span.name = "span sin limpiar";
+    span.attributes = {};
+  }
+  return span;
+}
+
+function limpiarSpan(span) {
   span.name = sinParametros(span.name);
   const atributos = span.attributes ?? {};
   for (const [clave, valor] of Object.entries(atributos)) {
@@ -25,7 +36,6 @@ export function spanSinDatos(span) {
       else atributos[clave] = sinParametros(valor);
     }
   }
-  return span;
 }
 
 function migaSinDatos(miga) {
@@ -77,6 +87,30 @@ export function iniciarSentry({ dsn, entorno = "production", version } = {}) {
   return true;
 }
 
+// Las trazas pesan casi la mitad de Sentry y no hacen falta para arrancar: van en un archivo
+// aparte. El SDK fecha la carga en el inicio de la página y los tiempos de pintura (web vitals)
+// salen bien, pero la duración del span «pageload» incluye esta espera: no usarla para medir.
+// Los errores no esperan a esto, se recogen desde iniciarSentry
+export async function cargarTrazas() {
+  try {
+    const { trazasDelNavegador } = await import("./trazas.js");
+    Sentry.addIntegration(trazasDelNavegador());
+  } catch (error) {
+    // Se queda sin trazas, no sin app. Sin red es normal; con red, que se sepa
+    console.warn("No se pudieron cargar las trazas de Sentry", error);
+    if (navigator.onLine !== false) avisarFallo("No se pudieron cargar las trazas", { etapa: "trazas" });
+  }
+}
+
+// Con margen: en un móvil lento competirían por la red con el panel y las primeras peticiones
+export const ESPERA_TRAZAS_MS = 3000;
+
+export function cargarTrazasTrasElArranque() {
+  const esperar = () => setTimeout(cargarTrazas, ESPERA_TRAZAS_MS);
+  if (document.readyState === "complete") esperar();
+  else window.addEventListener("load", esperar, { once: true });
+}
+
 // Para createRoot. Solo con Sentry activo: sin él, los manejadores de Sentry sustituirían a los
 // de React y los errores de los componentes no saldrían ni en la consola. Con él, también salen
 export function manejadoresDeErrores(activo) {
@@ -104,7 +138,6 @@ function iniciar({ dsn, entorno, version }) {
       queues: false,
       stackFrameVariables: false,
     },
-    integrations: [Sentry.browserTracingIntegration()],
     transport: Sentry.makeBrowserOfflineTransport(Sentry.makeFetchTransport),
     transportOptions: { shouldStore: guardarSinRed, flushAtStartup: true, maxQueueSize: 30 },
     tracesSampleRate: 0.1,

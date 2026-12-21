@@ -42,22 +42,25 @@ function PantallaDeError({ reintentar }) {
 }
 
 export default class LimiteDeErrores extends Component {
-  state = { fallo: false };
+  state = { fallo: false, recargar: false };
 
-  static getDerivedStateFromError() {
-    return { fallo: true };
+  static getDerivedStateFromError(error) {
+    // recargar: no se descargó el archivo de una pantalla (App.jsx); pintar otra vez no basta
+    return { fallo: true, recargar: Boolean(error?.recargar) };
   }
 
   // null: sin fallo no hay nada que actualizar (cada vuelta atrás llamaría aquí)
-  reintentar = () => this.setState((estado) => (estado.fallo ? { fallo: false } : null));
+  volverAPintar = () => this.setState((estado) => (estado.fallo ? { fallo: false } : null));
+
+  reintentar = () => (this.state.recargar ? window.location.reload() : this.volverAPintar());
 
   // Está fuera del router: si el operario vuelve atrás con el navegador, que vea esa pantalla
   componentDidMount() {
-    window.addEventListener("popstate", this.reintentar);
+    window.addEventListener("popstate", this.volverAPintar);
   }
 
   componentWillUnmount() {
-    window.removeEventListener("popstate", this.reintentar);
+    window.removeEventListener("popstate", this.volverAPintar);
   }
 
   render() {
