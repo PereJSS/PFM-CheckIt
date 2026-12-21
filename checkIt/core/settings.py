@@ -143,7 +143,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/4.2/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+# Los mensajes de validación de Django y DRF se enseñan tal cual en los formularios
+LANGUAGE_CODE = 'es'
 
 TIME_ZONE = 'UTC'
 

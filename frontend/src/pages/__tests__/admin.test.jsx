@@ -243,3 +243,62 @@ describe("AdminPage: pestañas del panel (patrón ARIA)", () => {
     expect(document.activeElement).toBe(pestana("Inspecciones"));
   });
 });
+
+describe("Admin: formularios de propiedades y operarios", () => {
+  const abrir = async (pestana, boton) => {
+    render(<AdminPage />);
+    await userEvent.click(screen.getByRole("tab", { name: pestana }));
+    await userEvent.click(screen.getByRole("button", { name: boton }));
+  };
+  const nuevaPropiedad = () => abrir("Propiedades", "+ Nueva propiedad");
+  const nuevoOperario = () => abrir("Operarios", "+ Nuevo operario");
+  const avisoDe = (campo) =>
+    campo.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join(" ");
+
+  it("propiedad vacía: avisa en cada campo, enfoca el primero y no la envía", async () => {
+    await nuevaPropiedad();
+    await userEvent.click(screen.getByRole("button", { name: "Crear propiedad" }));
+    const nombre = screen.getByLabelText(/^Nombre/);
+    expect(avisoDe(nombre)).toMatch(/nombre/);
+    expect(avisoDe(screen.getByLabelText(/^Dirección/))).toMatch(/dirección/);
+    expect(document.activeElement).toBe(nombre);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("un rechazo del servidor se enseña en su campo, también en la plantilla", async () => {
+    api.post.mockRejectedValue({
+      response: { status: 400, data: { external_id: ["Ya existe."], plantilla_checklist: ["No existe."] } },
+    });
+    await nuevaPropiedad();
+    await userEvent.type(screen.getByLabelText(/^Nombre/), "Piso");
+    await userEvent.type(screen.getByLabelText(/^Dirección/), "Calle 1");
+    await userEvent.click(screen.getByRole("button", { name: "Crear propiedad" }));
+    const externo = screen.getByLabelText(/^ID externo/);
+    await waitFor(() => expect(document.activeElement).toBe(externo));
+    expect(avisoDe(externo)).toMatch(/PMS.*Ya existe\./);
+    expect(avisoDe(screen.getByLabelText("Plantilla de checklist"))).toMatch(/No existe\./);
+  });
+
+  it("operario: valida usuario, correo y contraseña antes de enviar", async () => {
+    await nuevoOperario();
+    await userEvent.type(screen.getByLabelText(/^Usuario/), "juan pérez");
+    await userEvent.type(screen.getByLabelText(/^Correo/), "juan");
+    await userEvent.type(screen.getByLabelText(/^Contraseña/), "123");
+    await userEvent.click(screen.getByRole("button", { name: "Crear operario" }));
+    expect(avisoDe(screen.getByLabelText(/^Usuario/))).toMatch(/letras, números/);
+    expect(screen.getByLabelText(/^Correo/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/^Contraseña/).getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Usuario/));
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("operario: un 500 avisa en el formulario y conserva lo escrito", async () => {
+    api.post.mockRejectedValue({ response: { status: 500, data: "<h1>Error</h1>" } });
+    await nuevoOperario();
+    await userEvent.type(screen.getByLabelText(/^Usuario/), "juan");
+    await userEvent.type(screen.getByLabelText(/^Contraseña/), "clave-larga-9");
+    await userEvent.click(screen.getByRole("button", { name: "Crear operario" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/servidor/);
+    expect(screen.getByLabelText(/^Usuario/).value).toBe("juan");
+  });
+});

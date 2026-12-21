@@ -41,3 +41,40 @@ describe("Login: título de la pestaña", () => {
     expect(document.title).toBe("Iniciar sesión · CheckIt");
   });
 });
+
+describe("Login: validación y avisos", () => {
+  const entrar = async (usuario, clave) => {
+    render(<MemoryRouter><Login /></MemoryRouter>);
+    if (usuario) await userEvent.type(screen.getByLabelText(/Usuario/i), usuario);
+    if (clave) await userEvent.type(screen.getByLabelText(/Contraseña/i), clave);
+    await userEvent.click(screen.getByRole("button", { name: /Entrar/i }));
+  };
+
+  it("sin datos no llama al servidor: avisa en cada campo y enfoca el primero", async () => {
+    await entrar();
+    const usuario = screen.getByLabelText(/Usuario/i);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(usuario.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(usuario.getAttribute("aria-describedby")).textContent).toContain("Escribe tu usuario.");
+    expect(document.activeElement).toBe(usuario);
+    expect(screen.getByText(/Escribe tu contraseña\./)).toBeTruthy();
+  });
+
+  it("al escribir se quita el aviso de ese campo, no el del otro", async () => {
+    await entrar();
+    await userEvent.type(screen.getByLabelText(/Usuario/i), "a");
+    expect(screen.queryByText(/Escribe tu usuario\./)).toBeNull();
+    expect(screen.getByText(/Escribe tu contraseña\./)).toBeTruthy();
+  });
+
+  it.each([
+    ["401", { response: { status: 401 } }, /Usuario o contraseña incorrectos/],
+    ["sin conexión", { message: "Network Error" }, /conexión/],
+    ["500", { response: { status: 500 } }, /servidor/],
+    ["429", { response: { status: 429 }, message: "Demasiados intentos. Espera 1 minuto." }, /Demasiados intentos/],
+  ])("%s: dice lo que ha pasado", async (_caso, fallo, mensaje) => {
+    api.post.mockRejectedValue(Object.assign(new Error(fallo.message ?? "x"), fallo));
+    await entrar("ana", "clave");
+    expect((await screen.findByRole("alert")).textContent).toMatch(mensaje);
+  });
+});
