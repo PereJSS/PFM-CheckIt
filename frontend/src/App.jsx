@@ -2,17 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Login from "./pages/login";
 import Register from "./pages/register";
+import { cargarAdmin } from "./pages/cargarAdmin";
 import InspectionPage from "./pages/inspeccion";
 import Verificar from "./pages/verificar";
 import NoEncontrada from "./pages/noEncontrada";
 import AvisoActualizacion from "./components/AvisoActualizacion";
 import api from "./services/api";
 import { clearAuthTokens, getAccessToken, getRolGuardado, guardarRol, guardarUsuarioId } from "./services/authStorage";
-
-// El panel va en un archivo aparte: login, operario y verificación no lo esperan. La PWA lo
-// precarga igualmente, así que sigue ahí sin red o si un despliegue borra el archivo antiguo.
-// Sin React.lazy: con <Suspense> habría dos esperas seguidas y el foco no sabría cuándo entrar
-const cargarAdmin = () => import("./pages/admin").then((modulo) => modulo.default);
 
 const esAdmin = (rol) => rol === "ADMINISTRADOR" || rol === "ADMIN";
 

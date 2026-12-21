@@ -108,8 +108,9 @@ api.interceptors.response.use(
       return Promise.reject(avisarDemasiadosIntentos(error));
     }
 
-    // Solo intentar renovar una vez y solo ante 401
-    if (error.response?.status === 401 && !original._retry) {
+    // Solo intentar renovar una vez y solo ante 401. El del propio login no: es una contraseña
+    // incorrecta, y cerrar la sesión recargaría /login y borraría el aviso y lo escrito
+    if (error.response?.status === 401 && !original._retry && original.url !== "/auth/login/") {
       original._retry = true;
 
       // 401 que llega tarde: el token ya se renovó después de enviar la petición

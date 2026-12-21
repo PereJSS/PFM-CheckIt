@@ -245,3 +245,25 @@ describe("tope del refresco", () => {
     expect(sessionStorage.getItem("refresh_token")).toBe("refresco");
   });
 });
+
+describe("un 401 del propio login", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // La contraseña es incorrecta: no hay sesión que renovar ni que cerrar. Recargar /login
+  // borraba lo escrito y el aviso no llegaba a verse
+  it.each([
+    ["sin sesión previa", null],
+    ["con una sesión anterior en la pestaña", "refresco"],
+  ])("llega a la pantalla sin recargarla ni refrescar: %s", async (_caso, refresh) => {
+    sessionStorage.clear();
+    if (refresh) sessionStorage.setItem("refresh_token", refresh);
+    const ubicacion = { href: "sin tocar" };
+    vi.stubGlobal("location", ubicacion);
+    const post = vi.spyOn(axios, "post");
+    const error = await api.post("/auth/login/", { username: "ana", password: "mal" }).catch((e) => e);
+    expect(error.response.status).toBe(401);
+    expect(ubicacion.href).toBe("sin tocar");
+    expect(post).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("refresh_token")).toBe(refresh);
+  });
+});
