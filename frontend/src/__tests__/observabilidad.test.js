@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sentry = vi.hoisted(() => ({
   init: vi.fn(),
@@ -8,12 +8,16 @@ const sentry = vi.hoisted(() => ({
   makeFetchTransport: vi.fn(),
   transporteSinRed: vi.fn(),
   makeBrowserOfflineTransport: vi.fn(),
+  addIntegration: vi.fn(),
 }));
 sentry.makeBrowserOfflineTransport.mockImplementation(() => sentry.transporteSinRed);
 vi.mock("@sentry/react", () => sentry);
 
 import {
   avisarFallo,
+  cargarTrazas,
+  cargarTrazasTrasElArranque,
+  ESPERA_TRAZAS_MS,
   guardarSinRed,
   iniciarSentry,
   manejadoresDeErrores,
@@ -58,8 +62,9 @@ describe("iniciarSentry", () => {
       queues: false,
       stackFrameVariables: false,
     });
-    // Session Replay grabaría las fotos de las inspecciones
-    expect(opciones.integrations.map((i) => i.name)).toEqual(["BrowserTracing"]);
+    // Ninguna integración añadida al arrancar: las trazas llegan después (cargarTrazas) y
+    // Session Replay, que grabaría las fotos de las inspecciones, nunca
+    expect(opciones).not.toHaveProperty("integrations");
     expect(opciones.replaysSessionSampleRate ?? 0).toBe(0);
     expect(opciones.beforeSend).toBe(sinDatosPrivados);
     // En la v11 las trazas van como spans sueltos: beforeSendTransaction ya no se aplica
@@ -84,6 +89,76 @@ describe("iniciarSentry", () => {
     expect(iniciarSentry({ dsn: DSN })).toBe(false);
     expect(consola).toHaveBeenCalledOnce();
     consola.mockRestore();
+  });
+});
+
+describe("spanSinDatos ante un fallo", () => {
+  it("si no puede limpiar el span, lo vacía: el SDK lo enviaría tal cual", () => {
+    const attributes = {
+      get "url.full"() {
+        throw new Error("ilegible");
+      },
+      "user.email": "a@b.c",
+    };
+    expect(spanSinDatos({ name: "/x?token=secreto", attributes })).toEqual({ name: "span sin limpiar", attributes: {} });
+  });
+});
+
+describe("cargarTrazas", () => {
+  beforeEach(() => sentry.addIntegration.mockReset());
+
+  it("añade solo las trazas del navegador", async () => {
+    await cargarTrazas();
+    expect(sentry.addIntegration.mock.calls.map(([i]) => i.name)).toEqual(["BrowserTracing"]);
+  });
+
+  it("si fallan, la app y los avisos de error siguen", async () => {
+    sentry.addIntegration.mockImplementationOnce(() => {
+      throw new Error("sin red");
+    });
+    const consola = vi.spyOn(console, "warn").mockImplementation(() => {});
+    sentry.captureMessage.mockClear();
+    vi.stubGlobal("navigator", { onLine: true });
+    await expect(cargarTrazas()).resolves.toBeUndefined();
+    expect(consola).toHaveBeenCalledOnce();
+    expect(sentry.captureMessage).toHaveBeenCalledOnce();
+    // Sin red es lo normal: no avisa
+    sentry.addIntegration.mockImplementationOnce(() => {
+      throw new Error("sin red");
+    });
+    vi.stubGlobal("navigator", { onLine: false });
+    await cargarTrazas();
+    expect(sentry.captureMessage).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+    consola.mockRestore();
+  });
+});
+
+describe("cargarTrazasTrasElArranque", () => {
+  beforeEach(() => {
+    sentry.addIntegration.mockReset();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["loading", "complete"])("con la página en «%s», espera a la carga y al margen", async (readyState) => {
+    const ventana = new EventTarget();
+    vi.stubGlobal("window", ventana);
+    vi.stubGlobal("document", { readyState });
+    cargarTrazasTrasElArranque();
+    if (readyState === "loading") {
+      await vi.advanceTimersByTimeAsync(ESPERA_TRAZAS_MS * 2);
+      expect(sentry.addIntegration).not.toHaveBeenCalled();
+      ventana.dispatchEvent(new Event("load"));
+    }
+    await vi.advanceTimersByTimeAsync(ESPERA_TRAZAS_MS - 1);
+    expect(sentry.addIntegration).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(sentry.addIntegration).toHaveBeenCalledOnce());
   });
 });
 

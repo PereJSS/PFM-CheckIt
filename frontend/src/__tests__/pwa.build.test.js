@@ -2,7 +2,7 @@
 // Construye la app y revisa el service worker generado: solo la aplicación precargada,
 // ninguna ruta de la API y ninguna estrategia de caché en tiempo de ejecución.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,23 @@ describe("service worker construido", () => {
       expect(url).not.toMatch(/api/i);
       expect(existsSync(join(salida, url))).toBe(true);
     }
+  });
+
+  // Un import normal de más volvería a meterlos en el arranque sin que nada fallara
+  it.each([
+    ["el panel de administrador", /^admin-.*\.js$/, "+ Nueva propiedad"],
+    ["las trazas de Sentry", /^trazas-.*\.js$/, "auto.pageload.browser"],
+  ])("%s va en un archivo aparte, que también se precarga", (_nombre, patron, marca) => {
+    const archivos = readdirSync(join(salida, "assets"));
+    const leer = (nombre) => readFileSync(join(salida, "assets", nombre), "utf8");
+    const aparte = archivos.find((nombre) => patron.test(nombre));
+    expect(leer(aparte)).toContain(marca);
+    // Precargado: sin red, o tras un despliegue que borre el archivo antiguo, sigue estando
+    expect(sw).toContain(`assets/${aparte}`);
+    const html = readFileSync(join(salida, "index.html"), "utf8");
+    const iniciales = [...html.matchAll(/assets\/([^"]+\.js)/g)].map((m) => m[1]);
+    expect(iniciales.length).toBeGreaterThan(0);
+    for (const nombre of iniciales) expect(leer(nombre)).not.toContain(marca);
   });
 
   it("no registra rutas de caché aparte de la navegación", () => {

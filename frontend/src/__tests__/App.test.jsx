@@ -168,6 +168,93 @@ describe("ProtectedRoute: foco tras «Reintentar»", () => {
   });
 });
 
+// El panel va en un archivo aparte: el operario entra sin esperarlo
+describe("carga del panel de administrador", () => {
+  const conPanelLento = async () => {
+    vi.resetModules();
+    let entregar;
+    const archivo = new Promise((resolver) => {
+      entregar = () => resolver({ default: () => <h1>Panel</h1> });
+    });
+    const cargado = vi.fn();
+    vi.doMock("../pages/admin", () => {
+      cargado();
+      return archivo;
+    });
+    const { default: apiNueva } = await import("../services/api");
+    const { default: AppNueva } = await import("../App");
+    return { AppNueva, apiNueva, cargado, entregar };
+  };
+  afterEach(() => {
+    vi.doMock("../pages/admin", () => ({ default: () => <p>Página del admin</p> }));
+    vi.resetModules();
+  });
+
+  it("empieza a cargarse a la vez que se valida la sesión, no después", async () => {
+    window.history.pushState({}, "", "/");
+    const { AppNueva, apiNueva, cargado } = await conPanelLento();
+    apiNueva.get.mockReturnValue(new Promise(() => {}));
+    render(<AppNueva />);
+    await waitFor(() => expect(cargado).toHaveBeenCalled());
+    expect(screen.getByRole("status").textContent).toContain("Validando sesión");
+  });
+
+  it("con el rol de operario recordado no lo pide, ni en la raíz", async () => {
+    window.history.pushState({}, "", "/");
+    sessionStorage.setItem("rol", "OPERARIO");
+    const { AppNueva, apiNueva, cargado } = await conPanelLento();
+    apiNueva.get.mockResolvedValue({ data: { role: "OPERARIO" } });
+    render(<AppNueva />);
+    expect(await screen.findByText("Página del operario")).toBeTruthy();
+    expect(cargado).not.toHaveBeenCalled();
+  });
+
+  it("tras «Reintentar», el foco espera al panel y va a su encabezado", async () => {
+    window.history.pushState({}, "", "/");
+    const { AppNueva, apiNueva, entregar } = await conPanelLento();
+    apiNueva.get.mockRejectedValueOnce(sinRed()).mockResolvedValueOnce({ data: { role: "ADMINISTRADOR" } });
+    render(<AppNueva />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(apiNueva.get).toHaveBeenCalledTimes(2));
+    // La misma espera hasta el final: un segundo aviso distinto se anunciaría de más
+    expect(screen.getByRole("status").textContent).toContain("Validando sesión");
+    expect(document.activeElement).toBe(document.body);
+    entregar();
+    const titulo = await screen.findByRole("heading", { name: "Panel" });
+    await waitFor(() => expect(document.activeElement).toBe(titulo));
+  });
+});
+
+describe("si el archivo del panel no se descarga", () => {
+  it("sale la pantalla de error, y su «Reintentar» recarga la página", async () => {
+    vi.resetModules();
+    window.history.pushState({}, "", "/");
+    vi.doMock("../pages/admin", () => {
+      throw new Error("sin red");
+    });
+    const recargar = vi.fn();
+    vi.stubGlobal("location", { ...window.location, pathname: "/", reload: recargar });
+    const { default: apiNueva } = await import("../services/api");
+    const { default: AppNueva } = await import("../App");
+    const { default: Limite } = await import("../components/LimiteDeErrores");
+    apiNueva.get.mockResolvedValue({ data: { role: "ADMINISTRADOR" } });
+    const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <Limite>
+        <AppNueva />
+      </Limite>,
+    );
+    expect(await screen.findByRole("heading", { name: "Algo ha fallado en esta pantalla" })).toBeTruthy();
+    // El navegador no repite un import() fallido: volver a pintar daría el mismo error
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(recargar).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+    consola.mockRestore();
+    vi.doMock("../pages/admin", () => ({ default: () => <p>Página del admin</p> }));
+    vi.resetModules();
+  });
+});
+
 describe("ruta desconocida", () => {
   it("muestra la página 404 sin cerrar la sesión ni llevar al login", async () => {
     window.history.pushState({}, "", "/no-existe");

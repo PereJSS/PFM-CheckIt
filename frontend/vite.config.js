@@ -47,6 +47,8 @@ const conexionesEnLaCsp = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), huellaCabeceras, conexionesEnLaCsp, paginasEstaticas, VitePWA(opcionesPWA)],
+  // Quita del código los mensajes de depuración de Sentry (opción oficial del SDK)
+  define: { __SENTRY_DEBUG__: "false" },
   // `vite preview` responde con las cabeceras de producción: así la CSP se prueba en local
   preview: { headers: Object.fromEntries(globales.map((h) => [h.key, h.value])) },
   server: {
