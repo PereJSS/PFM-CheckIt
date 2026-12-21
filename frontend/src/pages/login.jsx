@@ -1,6 +1,9 @@
 import { useState } from "react";
 import api from "../services/api";
 import { useTituloPagina } from "../hooks/useTituloPagina";
+import { CampoFormulario, ErrorGeneral } from "../components/CampoFormulario";
+import { useErroresFormulario } from "../hooks/useErroresFormulario";
+import { falloGeneral, validarLogin } from "../services/validacionFormularios";
 import { guardarRol, guardarUsuarioId, setAuthTokens } from "../services/authStorage";
 
 // Acepta roles legacy para evitar fallos de redirección por variantes de nombre.
@@ -18,19 +21,22 @@ export default function Login() {
     username: "",
     password: "",
   });
-  const [error, setError] = useState(null);
+  const { errores, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
   const [loading, setLoading] = useState(false);
 
   // Actualiza campo por nombre para reutilizar handler en ambos inputs.
   const handleChange = (e) => {
     setCredentials({ ...credentials, [e.target.name]: e.target.value });
+    quitarError(e.target.name);
   };
 
   // Login en dos pasos: obtener tokens y luego consultar perfil para decidir ruta.
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const faltan = validarLogin(credentials);
+    if (Object.keys(faltan).length) return mostrarErrores(faltan);
     setLoading(true);
-    setError(null);
+    limpiarErrores();
     try {
       // 1) Solicita JWT al backend y persiste tokens para futuras llamadas.
       const response = await api.post("/auth/login/", credentials);
@@ -48,13 +54,8 @@ export default function Login() {
       guardarUsuarioId(meResponse.data.id);
       window.location.href = isAdminRole(role) ? "/" : "/operario";
     } catch (err) {
-      // 429: el interceptor de api.js ya trae un mensaje claro ("Demasiados intentos…").
-      // En el resto, mensaje genérico para no filtrar detalles de autenticación.
-      setError(
-        err.response?.status === 429
-          ? err.message
-          : "Credenciales incorrectas. Inténtalo de nuevo.",
-      );
+      // Un rechazo no dice si falla el usuario o la contraseña: no revela qué cuentas existen
+      mostrarErrores({ general: falloGeneral(err) ?? "Usuario o contraseña incorrectos. Inténtalo de nuevo." });
     } finally {
       setLoading(false);
     }
@@ -78,46 +79,34 @@ export default function Login() {
             Iniciar sesión
           </h1>
 
-          {error && (
-            <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div>
-              {/* Campo de usuario */}
-              <label htmlFor="login-username" className="block text-xs font-medium text-slate-600 mb-1.5">
-                Usuario
-              </label>
-              <input
-                id="login-username"
-                type="text"
-                name="username"
-                autoComplete="username"
-                placeholder="nombre de usuario"
-                onChange={handleChange}
-                required
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-              />
-            </div>
-
-            <div>
-              {/* Campo de contraseña */}
-              <label htmlFor="login-password" className="block text-xs font-medium text-slate-600 mb-1.5">
-                Contraseña
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                name="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                onChange={handleChange}
-                required
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-              />
-            </div>
+          <form ref={formRef} onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+            <ErrorGeneral className="px-4 py-3 rounded-lg bg-red-50 border border-red-200">
+              {errores.general}
+            </ErrorGeneral>
+            <CampoFormulario
+              id="login-username"
+              etiqueta="Usuario"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              placeholder="nombre de usuario"
+              value={credentials.username}
+              onChange={handleChange}
+              error={errores.username}
+              obligatorio
+            />
+            <CampoFormulario
+              id="login-password"
+              etiqueta="Contraseña"
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              placeholder="••••••••"
+              value={credentials.password}
+              onChange={handleChange}
+              error={errores.password}
+              obligatorio
+            />
 
             {/* Botón bloqueado mientras la petición de login está en curso. */}
             <button

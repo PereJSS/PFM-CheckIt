@@ -4,6 +4,9 @@ import IntegracionesPanel from "../components/integraciones/IntegracionesPanel";
 import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
+import { CampoFormulario, ErrorGeneral } from "../components/CampoFormulario";
+import { useErroresFormulario } from "../hooks/useErroresFormulario";
+import { erroresDelServidor, validarOperario, validarPropiedad } from "../services/validacionFormularios";
 import { useTituloPagina } from "../hooks/useTituloPagina";
 
 // Texto para un rechazo de la API: el motivo si es un 4xx; si no (5xx, sin red), genérico
@@ -173,14 +176,26 @@ export default function AdminPage() {
   // ── Propiedades ───────────────────────────────────────────────────────────
   const [showPropForm, setShowPropForm] = useState(false);
   const [propForm, setPropForm] = useState(PROP_EMPTY);
-  const [propErrors, setPropErrors] = useState({});
+  const {
+    errores: propErrors,
+    formRef: propFormRef,
+    mostrarErrores: mostrarPropErrors,
+    quitarError: quitarPropError,
+    limpiarErrores: limpiarPropErrors,
+  } = useErroresFormulario();
   const [propSaving, setPropSaving] = useState(false);
   const [editingProp, setEditingProp] = useState(null); // id si estamos editando
 
   // ── Operarios ─────────────────────────────────────────────────────────────
   const [showOpForm, setShowOpForm] = useState(false);
   const [opForm, setOpForm] = useState(OP_EMPTY);
-  const [opErrors, setOpErrors] = useState({});
+  const {
+    errores: opErrors,
+    formRef: opFormRef,
+    mostrarErrores: mostrarOpErrors,
+    quitarError: quitarOpError,
+    limpiarErrores: limpiarOpErrors,
+  } = useErroresFormulario();
   const [opSaving, setOpSaving] = useState(false);
 
   // Recargas de las listas. Siempre capturan el fallo: con la sesión caducada (401) el
@@ -394,7 +409,7 @@ export default function AdminPage() {
   const openNewProp = () => {
     setEditingProp(null);
     setPropForm(PROP_EMPTY);
-    setPropErrors({});
+    limpiarPropErrors();
     setShowPropForm(true);
   };
 
@@ -408,14 +423,16 @@ export default function AdminPage() {
       external_id: p.external_id || "",
       plantilla_checklist: p.plantilla_checklist ?? "",
     });
-    setPropErrors({});
+    limpiarPropErrors();
     setShowPropForm(true);
   };
 
   // Alta/edición de propiedades según exista editingProp.
   const handlePropSubmit = async (e) => {
     e.preventDefault();
-    setPropErrors({});
+    const motivos = validarPropiedad(propForm);
+    if (Object.keys(motivos).length) return mostrarPropErrors(motivos);
+    limpiarPropErrors();
     setPropSaving(true);
     try {
       const datos = {
@@ -432,12 +449,7 @@ export default function AdminPage() {
       setEditingProp(null);
       cargarPropiedades();
     } catch (err) {
-      const data = err.response?.data;
-      setPropErrors(
-        data && typeof data === "object"
-          ? data
-          : { non_field_errors: "Error al guardar." },
-      );
+      mostrarPropErrors(erroresDelServidor(err, Object.keys(PROP_EMPTY)));
     } finally {
       setPropSaving(false);
     }
@@ -460,7 +472,9 @@ export default function AdminPage() {
   // Crea un operario y refresca la tabla.
   const handleOpSubmit = async (e) => {
     e.preventDefault();
-    setOpErrors({});
+    const motivos = validarOperario(opForm);
+    if (Object.keys(motivos).length) return mostrarOpErrors(motivos);
+    limpiarOpErrors();
     setOpSaving(true);
     try {
       await api.post("/usuarios/operarios/", opForm);
@@ -468,11 +482,7 @@ export default function AdminPage() {
       setOpForm(OP_EMPTY);
       cargarOperarios();
     } catch (err) {
-      setOpErrors(
-        err.response?.data || {
-          non_field_errors: "Error al crear el operario.",
-        },
-      );
+      mostrarOpErrors(erroresDelServidor(err, Object.keys(OP_EMPTY)));
     } finally {
       setOpSaving(false);
     }
@@ -496,11 +506,25 @@ export default function AdminPage() {
     cargarOperarios();
   };
 
-  // Render helper para errores por campo en formularios.
-  const fieldErr = (errs, field) =>
-    errs[field] ? (
-      <p className="mt-1 text-xs text-red-600">{errs[field]}</p>
-    ) : null;
+  // Lo común de los campos de cada formulario: valor, cambio y error
+  const campoProp = (nombre) => ({
+    id: `prop-${nombre.replaceAll("_", "-")}`,
+    value: propForm[nombre],
+    error: propErrors[nombre],
+    onChange: (e) => {
+      setPropForm((f) => ({ ...f, [nombre]: e.target.value }));
+      quitarPropError(nombre);
+    },
+  });
+  const campoOp = (nombre) => ({
+    id: `op-${nombre.replaceAll("_", "-")}`,
+    value: opForm[nombre],
+    error: opErrors[nombre],
+    onChange: (e) => {
+      setOpForm((f) => ({ ...f, [nombre]: e.target.value }));
+      quitarOpError(nombre);
+    },
+  });
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -813,147 +837,63 @@ export default function AdminPage() {
 
             {showPropForm && (
               <form
+                ref={propFormRef}
                 onSubmit={handlePropSubmit}
+                noValidate
                 className="mb-8 bg-white border border-slate-200 rounded-xl p-6 shadow-sm"
               >
                 <h2 className="text-base font-semibold text-slate-800 mb-4">
                   {editingProp ? "Editar propiedad" : "Nueva propiedad"}
                 </h2>
                 <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Nombre <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      value={propForm.nombre}
-                      onChange={(e) =>
-                        setPropForm((f) => ({ ...f, nombre: e.target.value }))
-                      }
-                      required
-                      placeholder="Piso Calle Mayor 3"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {fieldErr(propErrors, "nombre")}
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Dirección <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      value={propForm.direccion}
-                      onChange={(e) =>
-                        setPropForm((f) => ({
-                          ...f,
-                          direccion: e.target.value,
-                        }))
-                      }
-                      required
-                      placeholder="Calle Mayor 3, 2ºA, 28001 Madrid"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {fieldErr(propErrors, "direccion")}
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Descripción
-                    </label>
-                    <textarea
-                      value={propForm.descripcion}
-                      onChange={(e) =>
-                        setPropForm((f) => ({
-                          ...f,
-                          descripcion: e.target.value,
-                        }))
-                      }
-                      rows={3}
-                      placeholder="Notas adicionales sobre la propiedad…"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="prop-external-id"
-                      className="block text-xs font-medium text-slate-500 mb-1"
-                    >
-                      ID externo (PMS)
-                    </label>
-                    <input
-                      id="prop-external-id"
-                      value={propForm.external_id}
-                      onChange={(e) =>
-                        setPropForm((f) => ({
-                          ...f,
-                          external_id: e.target.value,
-                        }))
-                      }
-                      maxLength={100}
-                      placeholder="LISTING-42"
-                      aria-invalid={propErrors.external_id ? true : undefined}
-                      aria-describedby={
-                        propErrors.external_id
-                          ? "prop-external-id-ayuda prop-external-id-error"
-                          : "prop-external-id-ayuda"
-                      }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    <p
-                      id="prop-external-id-ayuda"
-                      className="mt-1 text-xs text-slate-500"
-                    >
-                      Identificador de la propiedad en tu PMS. Los webhooks lo
-                      envían como data.property_id (no distingue mayúsculas).
-                    </p>
-                    {propErrors.external_id && (
-                      <p
-                        id="prop-external-id-error"
-                        className="mt-1 text-xs text-red-600"
-                      >
-                        {propErrors.external_id}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="prop-plantilla"
-                      className="block text-xs font-medium text-slate-500 mb-1"
-                    >
-                      Plantilla de checklist
-                    </label>
-                    {plantillasError && (
-                      <p role="alert" className="mb-1 text-xs text-red-700">
-                        No se pudieron cargar las plantillas.{" "}
-                        <button type="button" onClick={cargarPlantillas} className="font-semibold underline">
-                          Reintentar
-                        </button>
-                      </p>
-                    )}
-                    <select
-                      id="prop-plantilla"
-                      disabled={plantillasError}
-                      aria-invalid={propErrors.plantilla_checklist ? true : undefined}
-                      value={propForm.plantilla_checklist}
-                      onChange={(e) =>
-                        setPropForm((f) => ({ ...f, plantilla_checklist: e.target.value }))
-                      }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                    >
-                      <option value="">
-                        {`Por defecto del cliente (${plantillas.find((p) => p.por_defecto)?.nombre ?? "ninguna"})`}
+                  <CampoFormulario {...campoProp("nombre")} etiqueta="Nombre" obligatorio placeholder="Piso Calle Mayor 3" />
+                  <CampoFormulario
+                    {...campoProp("direccion")}
+                    etiqueta="Dirección"
+                    obligatorio
+                    placeholder="Calle Mayor 3, 2ºA, 28001 Madrid"
+                  />
+                  <CampoFormulario
+                    {...campoProp("descripcion")}
+                    como="textarea"
+                    etiqueta="Descripción"
+                    rows={3}
+                    placeholder="Notas adicionales sobre la propiedad…"
+                  />
+                  <CampoFormulario
+                    {...campoProp("external_id")}
+                    etiqueta="ID externo (PMS)"
+                    placeholder="LISTING-42"
+                    ayuda="Identificador de la propiedad en tu PMS. Los webhooks lo envían como data.property_id (no distingue mayúsculas)."
+                  />
+                  <CampoFormulario
+                    {...campoProp("plantilla_checklist")}
+                    id="prop-plantilla"
+                    como="select"
+                    etiqueta="Plantilla de checklist"
+                    disabled={plantillasError}
+                    antes={
+                      plantillasError && (
+                        <p role="alert" className="mb-1 text-xs text-red-700">
+                          No se pudieron cargar las plantillas.{" "}
+                          <button type="button" onClick={cargarPlantillas} className="font-semibold underline">
+                            Reintentar
+                          </button>
+                        </p>
+                      )
+                    }
+                  >
+                    <option value="">
+                      {`Por defecto del cliente (${plantillas.find((p) => p.por_defecto)?.nombre ?? "ninguna"})`}
+                    </option>
+                    {plantillas.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.nombre}
                       </option>
-                      {plantillas.map((p) => (
-                        <option key={p.id} value={String(p.id)}>
-                          {p.nombre}
-                        </option>
-                      ))}
-                    </select>
-                    {fieldErr(propErrors, "plantilla_checklist")}
-                  </div>
+                    ))}
+                  </CampoFormulario>
                 </div>
-                {propErrors.non_field_errors && (
-                  <p className="mt-2 text-xs text-red-600">
-                    {propErrors.non_field_errors}
-                  </p>
-                )}
+                <ErrorGeneral>{propErrors.general}</ErrorGeneral>
                 <div className="mt-4 flex justify-end gap-3">
                   <button
                     type="button"
@@ -1069,7 +1009,7 @@ export default function AdminPage() {
               <button
                 onClick={() => {
                   setShowOpForm((v) => !v);
-                  setOpErrors({});
+                  limpiarOpErrors();
                   setOpForm(OP_EMPTY);
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition"
@@ -1080,90 +1020,44 @@ export default function AdminPage() {
 
             {showOpForm && (
               <form
+                ref={opFormRef}
                 onSubmit={handleOpSubmit}
+                noValidate
                 className="mb-8 bg-white border border-slate-200 rounded-xl p-6 shadow-sm"
               >
                 <h2 className="text-base font-semibold text-slate-800 mb-4">
                   Crear cuenta de operario
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Nombre
-                    </label>
-                    <input
-                      value={opForm.first_name}
-                      onChange={(e) =>
-                        setOpForm((f) => ({ ...f, first_name: e.target.value }))
-                      }
-                      placeholder="Juan"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Apellidos
-                    </label>
-                    <input
-                      value={opForm.last_name}
-                      onChange={(e) =>
-                        setOpForm((f) => ({ ...f, last_name: e.target.value }))
-                      }
-                      placeholder="Pérez"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Usuario <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      value={opForm.username}
-                      onChange={(e) =>
-                        setOpForm((f) => ({ ...f, username: e.target.value }))
-                      }
-                      required
-                      placeholder="juan_perez"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {fieldErr(opErrors, "username")}
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Correo electrónico
-                    </label>
-                    <input
-                      type="email"
-                      value={opForm.email}
-                      onChange={(e) =>
-                        setOpForm((f) => ({ ...f, email: e.target.value }))
-                      }
-                      placeholder="juan@empresa.com"
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {fieldErr(opErrors, "email")}
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Contraseña <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="password"
-                      value={opForm.password}
-                      onChange={(e) =>
-                        setOpForm((f) => ({ ...f, password: e.target.value }))
-                      }
-                      required
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {fieldErr(opErrors, "password")}
-                  </div>
+                  <CampoFormulario {...campoOp("first_name")} etiqueta="Nombre" autoComplete="off" placeholder="Juan" />
+                  <CampoFormulario {...campoOp("last_name")} etiqueta="Apellidos" autoComplete="off" placeholder="Pérez" />
+                  <CampoFormulario
+                    {...campoOp("username")}
+                    etiqueta="Usuario"
+                    obligatorio
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    placeholder="juan_perez"
+                  />
+                  <CampoFormulario
+                    {...campoOp("email")}
+                    etiqueta="Correo electrónico"
+                    type="email"
+                    autoComplete="off"
+                    placeholder="juan@empresa.com"
+                  />
+                  {/* new-password: que el navegador no rellene la del propio administrador */}
+                  <CampoFormulario
+                    {...campoOp("password")}
+                    className="sm:col-span-2"
+                    etiqueta="Contraseña"
+                    obligatorio
+                    type="password"
+                    autoComplete="new-password"
+                    ayuda="Al menos 8 caracteres, no solo números, ni habitual ni parecida al usuario."
+                  />
                 </div>
-                {opErrors.non_field_errors && (
-                  <p className="mt-3 text-xs text-red-600">
-                    {opErrors.non_field_errors}
-                  </p>
-                )}
+                <ErrorGeneral>{opErrors.general}</ErrorGeneral>
                 <div className="mt-4 flex justify-end">
                   <button
                     type="submit"

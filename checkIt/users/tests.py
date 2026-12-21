@@ -176,6 +176,18 @@ class OperariosViewTest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class MensajesEnEspanolTest(APITestCase):
+    """El panel enseña los errores del servidor tal cual: tienen que salir en español."""
+
+    def test_errores_de_validacion_en_espanol(self):
+        admin = User.objects.create_user(username='adm_es', password='Pass1234!', role=User.Role.ADMIN)
+        self.client.force_authenticate(admin)
+        res = self.client.post('/api/v1/usuarios/operarios/', {'username': 'adm_es', 'password': 'password'})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Ya existe', str(res.data['username'][0]))
+        self.assertIn('contraseña', str(res.data['password'][0]))
+
+
 class AislamientoOperariosTest(APITestCase):
     """Un administrador (cliente) solo ve, borra y asigna sus propios operarios."""
     URL = '/api/v1/usuarios/operarios/'
