@@ -96,7 +96,7 @@ class Invitacion(models.Model):
 class RotacionRefresh(models.Model):
     """De qué refresh nació cada uno al rotar. Si un refresh ya rotado vuelve cuando su sucesor
     también se ha rotado, dos clientes tienen la misma cadena: posible robo. Se borra en cascada
-    con la purga diaria de los refresh caducados."""
+    con la purga periódica de los refresh caducados."""
     padre = models.OneToOneField(
         'token_blacklist.OutstandingToken', on_delete=models.CASCADE, related_name='rotacion',
     )

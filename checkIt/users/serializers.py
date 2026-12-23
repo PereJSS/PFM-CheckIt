@@ -25,7 +25,7 @@ def _huella(token):
 
 
 def _registrar(token, user):
-    """Apunta el refresh en OutstandingToken (la purga diaria lo borra al caducar)."""
+    """Apunta el refresh en OutstandingToken (la purga periódica lo borra al caducar)."""
     return OutstandingToken.objects.get_or_create(
         jti=token[jwt_settings.JTI_CLAIM],
         defaults={'user': user, 'token': _huella(token), 'expires_at': datetime_from_epoch(token['exp'])},

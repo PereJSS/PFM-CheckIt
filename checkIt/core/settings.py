@@ -365,14 +365,14 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 300.0,
         'options': {'expires': 300},
     },
-    # Webhooks salientes: purga diaria de entregas y eventos cerrados (WEBHOOK_ENTREGAS_RETENCION_DIAS)
+    # Las purgas van cada hora y no cada 24 h: el beat empieza a contar de cero en cada despliegue
+    # Webhooks salientes: entregas y eventos cerrados (WEBHOOK_ENTREGAS_RETENCION_DIAS)
     'purgar-entregas-webhook': {
         'task': 'integraciones.tasks.purgar_entregas_webhook',
-        'schedule': 24 * 3600.0,
+        'schedule': 3600.0,
         'options': {'expires': 3600},
     },
-    # Eventos del PMS sin inspección (WEBHOOK_EVENTOS_RETENCION_DIAS). Cada hora y no cada 24 h:
-    # el beat empieza a contar de cero en cada despliegue
+    # Eventos del PMS sin inspección (WEBHOOK_EVENTOS_RETENCION_DIAS)
     'purgar-eventos-pms': {
         'task': 'integraciones.tasks.purge_pms_events',
         'schedule': 3600.0,
@@ -381,13 +381,13 @@ CELERY_BEAT_SCHEDULE = {
     # Refresh tokens caducados (registrados y anulados): ya no sirven y la tabla crecería sin fin
     'purgar-tokens-caducados': {
         'task': 'users.tasks.purgar_tokens_caducados',
-        'schedule': 24 * 3600.0,
+        'schedule': 3600.0,
         'options': {'expires': 3600},
     },
     # Sesiones de Django caducadas: cada login abre una (ADR-004)
     'purgar-sesiones-caducadas': {
         'task': 'users.tasks.purgar_sesiones_caducadas',
-        'schedule': 24 * 3600.0,
+        'schedule': 3600.0,
         'options': {'expires': 3600},
     },
 }

@@ -219,7 +219,7 @@ class LimpiezaDeSesionesTest(_Base):
         purgar_sesiones_caducadas()
         self.assertEqual(list(Session.objects.values_list('pk', flat=True)), [vigente.pk])
 
-    def test_se_programa_una_vez_al_dia(self):
+    def test_se_programa_cada_hora(self):
         tareas = {t['task']: t for t in settings.CELERY_BEAT_SCHEDULE.values()}
-        self.assertEqual(tareas['users.tasks.purgar_sesiones_caducadas']['schedule'], 24 * 3600.0)
+        self.assertEqual(tareas['users.tasks.purgar_sesiones_caducadas']['schedule'], 3600.0)
 

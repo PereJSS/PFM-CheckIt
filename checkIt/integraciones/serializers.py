@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from propiedades.models import Propiedad
+
 from .models import EVENTOS_SALIENTES, ApiKey, EntregaWebhook, WebhookDestino, WebhookEvent
 from .salientes import UrlNoPermitida, validar_esquema_url
 from .services import EVENTO_CHECKOUT
@@ -54,6 +56,12 @@ class PmsWebhookSerializer(serializers.Serializer):
             if not property_id:
                 raise serializers.ValidationError(
                     {'data': {'property_id': 'Obligatorio (texto o número) para reservation.checkout.'}}
+                )
+            # Más largo que external_id no puede enlazar con nada; el nulo no cabe en JSONB
+            max_length = Propiedad._meta.get_field('external_id').max_length
+            if len(property_id) > max_length or '\x00' in property_id:
+                raise serializers.ValidationError(
+                    {'data': {'property_id': f'Máximo {max_length} caracteres, sin caracteres nulos.'}}
                 )
             # Misma normalización que PropiedadSerializer.validate_external_id
             attrs['data'] = {'property_id': property_id}

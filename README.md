@@ -199,7 +199,7 @@ El proyecto usa python-decouple. Variables disponibles:
 | `WEBHOOK_SALIENTE_BACKOFF_BASE` | No | Base del backoff exponencial en segundos: `base·2^n` (por defecto `30`) |
 | `WEBHOOK_SALIENTE_MAX_DESTINOS` | No | Máximo de destinos activos por administrador (por defecto `10`) |
 | `WEBHOOK_SALIENTE_PERMITIR_LOCAL` | No | **Solo desarrollo.** Permite `http` y destinos locales o privados, desactivando la protección SSRF (por defecto `False`). Con `DEBUG=False` el arranque avisa (`integraciones.W001`) |
-| `WEBHOOK_ENTREGAS_RETENCION_DIAS` | No | Días que se conservan las entregas cerradas (entregadas o fallidas) antes de la purga diaria vía Celery beat (por defecto `90`) |
+| `WEBHOOK_ENTREGAS_RETENCION_DIAS` | No | Días que se conservan las entregas cerradas (entregadas o fallidas) antes de la purga vía Celery beat, cada hora (por defecto `90`) |
 | `WEBHOOK_EVENTOS_RETENCION_DIAS` | No | Días que se conservan los eventos recibidos del PMS que quedaron en `ERROR` o `IGNORADO` antes de la purga vía Celery beat, cada hora (por defecto `90`) |
 | `WEBHOOK_SALIENTE_GRACIA_SEG` | No | Segundos que el barrido del outbox deja a un evento recién registrado antes de despacharlo él (el despacho normal es al confirmar la transacción; por defecto `120`) |
 | `WEBHOOK_SALIENTE_VENTANA_HORAS` | No | Horas tras las que un evento del outbox que no se pudo despachar se descarta con un error en el log (por defecto `48`). Si el servicio está parado más tiempo, esos eventos no se envían |
@@ -401,7 +401,7 @@ Content-Type: application/json
 | `202`     | Evento nuevo guardado y encolado en Celery |
 | `202` con `"duplicado": true` | Reenvío de un evento que quedó en `RECIBIDO` o `ERROR`: se vuelve a encolar (p. ej. tras enlazar el `external_id` que faltaba) |
 | `200` con `"duplicado": true` | Reenvío de un evento ya `PROCESADO` o `IGNORADO`; no se repite |
-| `400`     | Payload inválido (falta `event_id` o `event_type`, o `data.property_id` no es texto/número en un checkout) |
+| `400`     | Payload inválido (falta `event_id` o `event_type`, o `data.property_id` no es texto/número, o pasa de 100 caracteres, en un checkout) |
 | `401`     | API Key ausente, incorrecta o revocada |
 | `429`     | Límite de peticiones superado (`WEBHOOK_THROTTLE_RATE`, por defecto `120/min`) |
 
