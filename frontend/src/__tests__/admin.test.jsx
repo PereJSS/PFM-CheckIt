@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Panel de admin: ninguna petición fallida queda como promesa sin capturar (Sentry
 // CHECKIT-FRONTEND-2: sesión caducada → 401 en la carga inicial → unhandled rejection).
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -174,5 +174,57 @@ describe("Admin: nombre accesible de los botones de cada fila", () => {
     await user.click(screen.getByRole("button", { name: "Descargar PDF de la inspección 12" }));
 
     expect(await screen.findByRole("button", { name: "Generando… PDF de la inspección 12" })).toBeTruthy();
+  });
+
+  // Lo que oye el lector: el texto sin lo que lleva aria-hidden
+  const spoken = (el) => {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    return copy.textContent.trim();
+  };
+
+  it("las celdas sin valor dicen «Sin dato», no un guion", async () => {
+    responder({
+      "/inspecciones/": [{ id: 12, estado: "PENDIENTE", propiedad_nombre: "Piso Centro", operario_nombre: null, fecha_creacion: "2026-12-01T10:00:00Z" }],
+      "/propiedades/": [PROPIEDAD],
+      "/usuarios/operarios/": [OPERARIO],
+    });
+    const user = userEvent.setup();
+    render(<Admin />);
+    const cellsOf = async (text) =>
+      within((await screen.findByText(text)).closest("tr")).getAllByRole("cell").map(spoken);
+
+    expect((await cellsOf("#12"))[2]).toBe("Sin dato");
+    expect(screen.getByText("—").getAttribute("aria-hidden")).toBe("true"); // a la vista sigue el guion
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
+    expect((await cellsOf("C/ Mayor 1")).filter((t) => t === "Sin dato")).toHaveLength(2);
+    await user.click(screen.getByRole("tab", { name: "Operarios" }));
+    expect((await cellsOf("operario1"))[2]).toBe("Sin dato");
+  });
+
+  it("explica a la vista qué es el paquete probatorio y lo une a su botón", async () => {
+    responder({ "/inspecciones/": [{ id: 12, estado: "COMPLETADA", fecha_creacion: "2026-12-01T10:00:00Z" }] });
+    render(<Admin />);
+    const button = await screen.findByRole("button", { name: "Paquete probatorio de la inspección 12" });
+    const help = document.getElementById(button.getAttribute("aria-describedby"));
+    expect(help.textContent).toMatch(/ZIP con las fotos originales.*verificable sin CheckIt/);
+    expect(help.closest('.sr-only, .hidden, [hidden], [aria-hidden="true"]')).toBeNull();
+    expect(button.hasAttribute("title")).toBe(false);
+  });
+
+  it("sin inspecciones completadas no hay explicación del paquete", async () => {
+    responder({ "/inspecciones/": [{ id: 12, estado: "PENDIENTE", fecha_creacion: "2026-12-01T10:00:00Z" }] });
+    render(<Admin />);
+    await screen.findByText("#12");
+    expect(screen.queryByText(/ZIP con las fotos originales/)).toBeNull();
+  });
+
+  it("los selectores de una inspección nueva tienen su etiqueta", async () => {
+    responder({ "/propiedades/": [PROPIEDAD], "/usuarios/operarios/": [OPERARIO] });
+    const user = userEvent.setup();
+    render(<Admin />);
+    await user.click(await screen.findByRole("button", { name: "+ Nueva inspección" }));
+    expect(screen.getByRole("combobox", { name: "Propiedad" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Operario" })).toBeTruthy();
   });
 });

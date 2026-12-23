@@ -36,6 +36,13 @@ describe("ChecklistFlow", () => {
     expect(screen.getByRole("button", { name: /Baño, 1 de 1/ })).toBeTruthy();
   });
 
+  it("los encabezados van detrás del h1 de la página, sin saltar de nivel", async () => {
+    pintar();
+    expect(screen.getByRole("heading", { level: 2, name: /Checklist · Vivienda/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));
+    expect(screen.getByRole("heading", { level: 2, name: "Cocina" })).toBeTruthy();
+  });
+
   it("dentro de una estancia marca puntos con botones que dicen su estado", async () => {
     const { onMarcar } = pintar();
     await userEvent.click(screen.getByRole("button", { name: /Cocina/ }));

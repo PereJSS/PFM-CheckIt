@@ -297,7 +297,7 @@ describe("InspectionForm con checklist", () => {
     api.get.mockResolvedValue(conChecklist());
     render(<InspectionForm inspectionId={5} />);
     expect(await screen.findByText(/Checklist · Vivienda/)).toBeTruthy();
-    expect(screen.getByText("Otras fotos")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Otras fotos" })).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith("/inspecciones/5/checklist/");
     await waitFor(() => expect(offline.guardarChecklistCache).toHaveBeenCalledWith(5, CHECKLIST));
   });
