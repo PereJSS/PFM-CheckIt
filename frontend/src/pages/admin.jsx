@@ -6,6 +6,7 @@ import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
 import { CampoFormulario, ErrorGeneral } from "../components/CampoFormulario";
 import EmptyValue from "../components/EmptyValue";
+import ScrollArea from "../components/ScrollArea";
 import { useErroresFormulario } from "../hooks/useErroresFormulario";
 import { erroresDelServidor, validarOperario, validarPropiedad } from "../services/validacionFormularios";
 import { useTituloPagina } from "../hooks/useTituloPagina";
@@ -386,6 +387,8 @@ export default function AdminPage() {
     setFormError(null);
     if (!form.propiedad || !form.operario) {
       setFormError("Selecciona una propiedad y un operario.");
+      // El foco va al primero que falta: si el error se repite, no se volvería a anunciar
+      document.getElementById(form.propiedad ? "inspeccion-operario" : "inspeccion-propiedad")?.focus();
       return;
     }
     setSaving(true);
@@ -638,6 +641,8 @@ export default function AdminPage() {
                     </label>
                     <select
                       id="inspeccion-propiedad"
+                      aria-invalid={formError && !form.propiedad ? "true" : undefined}
+                      aria-describedby={formError ? "inspeccion-error" : undefined}
                       value={form.propiedad}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, propiedad: e.target.value }))
@@ -658,6 +663,8 @@ export default function AdminPage() {
                     </label>
                     <select
                       id="inspeccion-operario"
+                      aria-invalid={formError && !form.operario ? "true" : undefined}
+                      aria-describedby={formError ? "inspeccion-error" : undefined}
                       value={form.operario}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, operario: e.target.value }))
@@ -674,7 +681,7 @@ export default function AdminPage() {
                   </div>
                 </div>
                 {formError && (
-                  <p className="mt-3 text-xs text-red-600">{formError}</p>
+                  <p id="inspeccion-error" role="alert" className="mt-3 text-xs text-red-700">{formError}</p>
                 )}
                 <div className="mt-4 flex justify-end">
                   <button
@@ -689,7 +696,7 @@ export default function AdminPage() {
             )}
 
             {error && (
-              <div className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+              <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
                 {error}
               </div>
             )}
@@ -702,6 +709,7 @@ export default function AdminPage() {
             )}
 
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+              <ScrollArea label="Tabla de inspecciones">
               <table className="min-w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50">
@@ -823,6 +831,7 @@ export default function AdminPage() {
                   )}
                 </tbody>
               </table>
+              </ScrollArea>
             </div>
           </>
         )}
@@ -941,6 +950,7 @@ export default function AdminPage() {
                   Aún no tienes propiedades. Crea la primera.
                 </p>
               ) : (
+                <ScrollArea label="Tabla de propiedades">
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50">
@@ -1003,6 +1013,7 @@ export default function AdminPage() {
                     ))}
                   </tbody>
                 </table>
+                </ScrollArea>
               )}
             </div>
           </>
@@ -1096,6 +1107,7 @@ export default function AdminPage() {
                   Aún no hay operarios. Crea el primero.
                 </p>
               ) : (
+                <ScrollArea label="Tabla de operarios">
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50">
@@ -1138,6 +1150,7 @@ export default function AdminPage() {
                     ))}
                   </tbody>
                 </table>
+                </ScrollArea>
               )}
             </div>
           </>

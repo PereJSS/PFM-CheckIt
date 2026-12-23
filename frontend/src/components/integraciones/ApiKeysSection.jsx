@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import api from "../../services/api";
+import ScrollArea from "../ScrollArea";
 import { useErroresFormulario } from "../../hooks/useErroresFormulario";
 import { erroresDelServidor, validarApiKey } from "../../services/validacionFormularios";
 import { CampoFormulario, ErrorGeneral } from "../CampoFormulario";
@@ -137,7 +138,7 @@ export default function ApiKeysSection() {
               type="checkbox"
               checked={mostrarRevocadas}
               onChange={(e) => setMostrarRevocadas(e.target.checked)}
-              className="rounded"
+              className="size-6 shrink-0 rounded"
             />
             Mostrar revocadas
           </label>
@@ -222,7 +223,7 @@ export default function ApiKeysSection() {
             </p>
           )
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollArea label="Tabla de claves de API">
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
@@ -283,7 +284,7 @@ export default function ApiKeysSection() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
     </section>

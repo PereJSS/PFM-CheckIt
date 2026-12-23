@@ -228,3 +228,49 @@ describe("Admin: nombre accesible de los botones de cada fila", () => {
     expect(screen.getByRole("combobox", { name: "Operario" })).toBeTruthy();
   });
 });
+
+describe("Admin: tablas en pantallas estrechas y errores", () => {
+  it.each([
+    ["Inspecciones", "Tabla de inspecciones"],
+    ["Propiedades", "Tabla de propiedades"],
+    ["Operarios", "Tabla de operarios"],
+  ])("la tabla de %s se puede desplazar, también con el teclado", async (pestana, name) => {
+    responder({
+      "/inspecciones/": [{ id: 12, estado: "PENDIENTE", fecha_creacion: "2026-12-01T10:00:00Z" }],
+      "/propiedades/": [PROPIEDAD],
+      "/usuarios/operarios/": [OPERARIO],
+    });
+    render(<Admin />);
+    await userEvent.click(screen.getByRole("tab", { name: pestana }));
+    const zona = await screen.findByRole("region", { name });
+    expect(zona.tabIndex).toBe(0);
+    expect(zona.className).toContain("overflow-x-auto");
+    expect(within(zona).getByRole("table")).toBeTruthy();
+  });
+
+  it("al crear una inspección sin elegir, anuncia el error y lleva al primer campo que falta", async () => {
+    responder({ "/propiedades/": [PROPIEDAD], "/usuarios/operarios/": [OPERARIO] });
+    const user = userEvent.setup();
+    render(<Admin />);
+    await user.click(await screen.findByRole("button", { name: "+ Nueva inspección" }));
+    await user.click(screen.getByRole("button", { name: "Crear inspección" }));
+
+    expect(screen.getByRole("alert").textContent).toBe("Selecciona una propiedad y un operario.");
+    const propiedad = screen.getByRole("combobox", { name: "Propiedad" });
+    const operario = screen.getByRole("combobox", { name: "Operario" });
+    expect(document.activeElement).toBe(propiedad);
+    expect(propiedad.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(propiedad.getAttribute("aria-describedby")).textContent).toMatch(/Selecciona/);
+
+    await user.selectOptions(propiedad, String(PROPIEDAD.id));
+    await user.click(screen.getByRole("button", { name: "Crear inspección" }));
+    expect(document.activeElement).toBe(operario);
+    expect(propiedad.hasAttribute("aria-invalid")).toBe(false);
+  });
+
+  it("si no se pueden cargar las inspecciones, lo anuncia", async () => {
+    responder({ "/inspecciones/": conEstado(500) });
+    render(<Admin />);
+    expect((await screen.findByRole("alert")).textContent).toBe("No se pudieron cargar las inspecciones.");
+  });
+});

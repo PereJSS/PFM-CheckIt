@@ -1,6 +1,7 @@
 import { useState } from "react";
 import api from "../../services/api";
 import EmptyValue from "../EmptyValue";
+import ScrollArea from "../ScrollArea";
 import useListado from "./useListado";
 import {
   ALERT_ERROR,
@@ -152,7 +153,7 @@ export default function EntregasWebhook({ destinos }) {
             </p>
           )
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollArea label="Tabla de entregas">
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
@@ -224,7 +225,7 @@ export default function EntregasWebhook({ destinos }) {
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
     </div>
