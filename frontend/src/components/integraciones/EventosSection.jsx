@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import api from "../../services/api";
 import EmptyValue from "../EmptyValue";
+import ScrollArea from "../ScrollArea";
 import useListado from "./useListado";
 import {
   ALERT_ERROR,
@@ -122,7 +123,9 @@ export default function EventosSection() {
       return;
     }
     setAbierto(ev.id);
-    if (detalles[ev.id]) return;
+    if (detalles[ev.id]?.datos) return;
+    // Tras un fallo se vuelve a pedir: sin quitarlo se vería el error anterior
+    setDetalles((d) => ({ ...d, [ev.id]: undefined }));
     try {
       const { data } = await api.get(`/integraciones/eventos/${ev.id}/`);
       setDetalles((d) => ({ ...d, [ev.id]: { datos: data } }));
@@ -282,7 +285,7 @@ export default function EventosSection() {
             </p>
           )
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollArea label="Tabla de eventos recibidos">
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
@@ -346,6 +349,7 @@ export default function EventosSection() {
                             <button
                               type="button"
                               onClick={() => alternarDetalle(ev)}
+                              aria-label={`${abierto === ev.id ? "Ocultar el detalle" : "Detalle"} del evento ${ev.event_id}`}
                               aria-expanded={abierto === ev.id}
                               aria-controls={`evento-detalle-${ev.id}`}
                               className={LINK_ACCION}
@@ -376,7 +380,7 @@ export default function EventosSection() {
                                 Cargando detalle…
                               </p>
                             ) : detalle.error ? (
-                              <p className="text-xs text-red-600">
+                              <p role="alert" className="text-xs text-red-700">
                                 {detalle.error}
                               </p>
                             ) : (
@@ -398,13 +402,13 @@ export default function EventosSection() {
                                     </>
                                   )}
                                 </p>
-                                <pre className={PRE}>
+                                <ScrollArea as="pre" label={`Contenido del evento ${ev.event_id}`} className={PRE}>
                                   {JSON.stringify(
                                     detalle.datos.payload,
                                     null,
                                     2,
                                   )}
-                                </pre>
+                                </ScrollArea>
                               </div>
                             )}
                           </td>
@@ -415,7 +419,7 @@ export default function EventosSection() {
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
 

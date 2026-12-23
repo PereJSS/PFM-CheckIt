@@ -1,3 +1,4 @@
+import ScrollArea from "../ScrollArea";
 import DestinosWebhook from "./DestinosWebhook";
 import EntregasWebhook from "./EntregasWebhook";
 import useListado from "./useListado";
@@ -62,7 +63,7 @@ export default function WebhooksSalientesSection() {
           />
 
           <details className={`${CARD} mt-8 p-6 text-sm text-slate-700`}>
-            <summary className="cursor-pointer font-semibold text-slate-800">
+            <summary className="py-1 cursor-pointer font-semibold text-slate-800">
               Cómo verificar los webhooks que envía CheckIt
             </summary>
             <ul className="mt-4 list-disc pl-5 space-y-2 text-slate-600">
@@ -99,9 +100,9 @@ export default function WebhooksSalientesSection() {
                 siguen redirecciones.
               </li>
             </ul>
-            <pre className={PRE}>
+            <ScrollArea as="pre" label="Ejemplo de verificación de la firma" className={PRE}>
               <code>{EJEMPLO_VERIFICACION}</code>
-            </pre>
+            </ScrollArea>
           </details>
         </>
       )}

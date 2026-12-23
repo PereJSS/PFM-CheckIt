@@ -4,6 +4,7 @@ import { useErroresFormulario } from "../../hooks/useErroresFormulario";
 import { erroresDelServidor, validarDestino } from "../../services/validacionFormularios";
 import { CampoFormulario, ErrorCampo, ErrorGeneral } from "../CampoFormulario";
 import EmptyValue from "../EmptyValue";
+import ScrollArea from "../ScrollArea";
 import SecretoUnaVez from "./SecretoUnaVez";
 import {
   ALERT_ERROR,
@@ -256,10 +257,10 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                       aria-describedby={
                         formErrors.eventos ? "destino-eventos-error" : undefined
                       }
-                      className="rounded"
+                      className="size-6 shrink-0 rounded"
                     />
                     {ev.label}{" "}
-                    <span className="font-mono text-xs text-slate-500">
+                    <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-slate-500">
                       {ev.valor}
                     </span>
                   </label>
@@ -297,7 +298,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
             </p>
           )
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollArea label="Tabla de destinos">
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50">
@@ -373,7 +374,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
         )}
       </div>
     </div>

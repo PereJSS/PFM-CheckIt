@@ -1,3 +1,4 @@
+import ScrollArea from "../ScrollArea";
 import { apiBaseUrl } from "../../services/api";
 import { CARD, CODE, PRE } from "./estilos";
 
@@ -57,9 +58,9 @@ export default function GuiaIntegrador() {
 
         <div>
           <h3 className="font-semibold text-slate-800">3. Cuerpo del evento</h3>
-          <pre className={PRE}>
+          <ScrollArea as="pre" label="Ejemplo del cuerpo del evento" className={PRE}>
             <code>{JSON.stringify(PAYLOAD_EJEMPLO, null, 2)}</code>
-          </pre>
+          </ScrollArea>
           <ul className="mt-3 list-disc pl-5 space-y-1 text-slate-600">
             <li>
               <span className={CODE}>event_id</span> (obligatorio, máx. 100):
@@ -86,9 +87,9 @@ export default function GuiaIntegrador() {
 
         <div>
           <h3 className="font-semibold text-slate-800">4. Ejemplo con curl</h3>
-          <pre className={PRE}>
+          <ScrollArea as="pre" label="Ejemplo con curl" className={PRE}>
             <code>{curl}</code>
-          </pre>
+          </ScrollArea>
           <p className="mt-2 text-slate-600">
             Respuesta <span className={CODE}>202</span> si el evento se acepta
             y <span className={CODE}>200</span> con{" "}

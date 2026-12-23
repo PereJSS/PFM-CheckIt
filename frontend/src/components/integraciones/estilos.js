@@ -27,7 +27,7 @@ export const VACIO = "px-5 py-10 text-center text-slate-500 text-sm";
 export const CODE =
   "font-mono text-xs bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded";
 export const PRE =
-  "mt-2 overflow-x-auto rounded-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100";
+  "mt-2 rounded-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100";
 
 // Insignias de estado (mismo patrón que ESTADO en admin.jsx).
 export const BADGE =
