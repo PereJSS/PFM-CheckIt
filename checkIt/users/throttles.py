@@ -1,3 +1,4 @@
+import hashlib
 import math
 import unicodedata
 from functools import wraps
@@ -21,7 +22,10 @@ class LoginUsuarioThrottle(SimpleRateThrottle):
         if not isinstance(username, str) or not username.strip():
             return None
         # NFKC como el formulario del admin: si no, «ｓｕ» entraría como «su» con otro contador
-        ident = unicodedata.normalize('NFKC', username).strip().lower()
+        normalized = unicodedata.normalize('NFKC', username).strip().lower()
+        # Huella de tamaño fijo: el nombre lo escribe quien ataca y puede medir megabytes.
+        # surrogatepass: JSON admite sustitutos sueltos, que UTF-8 rechaza
+        ident = hashlib.sha256(normalized.encode('utf-8', 'surrogatepass')).hexdigest()
         return self.cache_format % {'scope': self.scope, 'ident': ident}
 
 

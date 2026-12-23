@@ -1,11 +1,12 @@
 """Límite de intentos en el login del admin de Django (/admin/login/), que no pasa por DRF."""
 from django.conf import settings
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.testing import limitar
 
 from .models import User
+from .throttles import LoginUsuarioThrottle
 
 LOGIN_ADMIN = '/admin/login/'
 CLAVE = 'Pass1234!'
@@ -102,3 +103,30 @@ class LimiteLoginAdminTest(TestCase):
             # Los demás formularios del admin no gastan intentos
             for _ in range(3):
                 self.assertNotEqual(self.client.post('/admin/users/user/add/', {}).status_code, 429)
+
+
+class UsernameThrottleKeyTest(SimpleTestCase):
+    """La clave de caché del límite por usuario: el nombre lo escribe quien ataca."""
+
+    def _key(self, username):
+        request = type('Request', (), {'data': {'username': username}})()
+        return LoginUsuarioThrottle().get_cache_key(request, None)
+
+    def test_key_size_does_not_depend_on_the_username(self):
+        # Sin tope, cada intento podría guardar en Redis una clave de megabytes
+        self.assertEqual(len(self._key('a' * 1_000_000)), len(self._key('su')))
+        self.assertLess(len(self._key('su')), 200)
+
+    def test_long_usernames_with_the_same_start_do_not_share_the_counter(self):
+        # Recortar el nombre los juntaría
+        self.assertNotEqual(self._key('a' * 500 + '1'), self._key('a' * 500 + '2'))
+
+    def test_username_is_not_readable_in_the_key(self):
+        self.assertNotIn('operario1', self._key('operario1'))
+
+    def test_variants_of_a_username_share_the_counter(self):
+        self.assertEqual(len({self._key(name) for name in ('su', ' SU ', 'ｓｕ')}), 1)
+
+    def test_lone_surrogate_does_not_break_the_key(self):
+        # JSON permite "\ud800", que no se puede codificar en UTF-8
+        self.assertTrue(self._key('\ud800'))
