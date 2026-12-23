@@ -415,3 +415,15 @@ export async function leerChecklistCache(inspectionId) {
   return fila ? fila.checklist : null;
 }
 
+// Borra las copias de las inspecciones que no estén en `inspectionIds` (todas, si va vacío):
+// llevan notas y resultados que no deben quedarse en el móvil (RGPD). No toca las marcas ni
+// las fotos pendientes de subir.
+export async function keepOnlyChecklists(inspectionIds) {
+  const keep = new Set(inspectionIds.map(Number));
+  const db = await initDB();
+  const tx = db.transaction("checklists", "readwrite");
+  for (const { inspectionId } of await tx.store.getAll()) {
+    if (!keep.has(inspectionId)) await tx.store.delete(inspectionId);
+  }
+  await tx.done;
+}

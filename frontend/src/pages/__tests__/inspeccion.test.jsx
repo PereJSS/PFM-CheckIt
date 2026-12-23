@@ -13,11 +13,12 @@ vi.mock("../../services/offline", () => ({
   removeOfflineEvidence: vi.fn(),
   reintentarEvidencia: vi.fn(),
   syncPendingMarcas: vi.fn(),
+  keepOnlyChecklists: vi.fn().mockResolvedValue(undefined),
   EVENTO_BD_BLOQUEADA: "checkit-bd-bloqueada",
 }));
 
 const offline = await import("../../services/offline");
-const { salir } = await import("../../services/api");
+const { default: api, salir } = await import("../../services/api");
 const { default: InspectionPage } = await import("../inspeccion");
 
 const rechazada = {
@@ -42,6 +43,7 @@ beforeEach(() => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   offline.syncPendingEvidences.mockResolvedValue(sinNada);
   offline.removeOfflineEvidence.mockResolvedValue(undefined);
+  offline.keepOnlyChecklists.mockResolvedValue(undefined);
   offline.reintentarEvidencia.mockResolvedValue(undefined);
   offline.syncPendingMarcas.mockResolvedValue({ total: 0, syncedCount: 0, failedCount: 0, rejected: [] });
 });
@@ -221,7 +223,59 @@ describe("InspectionPage: cerrar sesión", () => {
   it("el botón anula la sesión en el servidor (salir)", async () => {
     render(<InspectionPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Cerrar sesión/ }));
-    expect(salir).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(salir).toHaveBeenCalledTimes(1));
+  });
+
+  it("antes de salir borra los checklists guardados en el móvil", async () => {
+    render(<InspectionPage />);
+    let terminar;
+    offline.keepOnlyChecklists.mockReturnValue(new Promise((r) => (terminar = r)));
+    await userEvent.click(await screen.findByRole("button", { name: /Cerrar sesión/ }));
+    expect(offline.keepOnlyChecklists).toHaveBeenLastCalledWith([]);
+    expect(salir).not.toHaveBeenCalled();
+    terminar();
+    await waitFor(() => expect(salir).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["falla", () => Promise.reject(new Error("IndexedDB"))],
+    ["no responde", () => new Promise(() => {})],
+  ])("si el borrado %s, sale igualmente", async (_, borrado) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(<InspectionPage />);
+    offline.keepOnlyChecklists.mockImplementation(borrado);
+    await userEvent.click(await screen.findByRole("button", { name: /Cerrar sesión/ }));
+    await waitFor(() => expect(salir).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  });
+});
+
+describe("InspectionPage: checklists guardados en el móvil", () => {
+  it("con la lista del servidor, conserva solo los de las inspecciones activas", async () => {
+    api.get.mockResolvedValueOnce({
+      data: [
+        { id: 5, estado: "EN_PROGRESO", propiedad_nombre: "Piso Centro" },
+        { id: 6, estado: "COMPLETADA", propiedad_nombre: "Ático" },
+        { id: 7, estado: "PENDIENTE", propiedad_nombre: "Casa" },
+      ],
+    });
+    render(<InspectionPage />);
+    await waitFor(() => expect(offline.keepOnlyChecklists).toHaveBeenCalledWith([5, 7]));
+  });
+
+  it("sin red no borra ninguno: hacen falta para seguir trabajando", async () => {
+    api.get.mockRejectedValueOnce(new Error("Network Error"));
+    render(<InspectionPage />);
+    expect(await screen.findByText(/No se pudieron cargar las inspecciones/)).toBeTruthy();
+    expect(offline.keepOnlyChecklists).not.toHaveBeenCalled();
+  });
+
+  it("si el borrado falla, la lista se ve igual", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    offline.keepOnlyChecklists.mockRejectedValue(new Error("IndexedDB"));
+    api.get.mockResolvedValueOnce({ data: [{ id: 5, estado: "PENDIENTE", propiedad_nombre: "Piso Centro" }] });
+    render(<InspectionPage />);
+    expect(await screen.findByText("Piso Centro")).toBeTruthy();
+    expect(screen.queryByText(/No se pudieron cargar/)).toBeNull();
   });
 });
 
