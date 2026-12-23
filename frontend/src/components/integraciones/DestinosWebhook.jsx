@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import api from "../../services/api";
+import { useErroresFormulario } from "../../hooks/useErroresFormulario";
+import { erroresDelServidor, validarDestino } from "../../services/validacionFormularios";
+import { CampoFormulario, ErrorCampo, ErrorGeneral } from "../CampoFormulario";
 import SecretoUnaVez from "./SecretoUnaVez";
 import {
   ALERT_ERROR,
@@ -8,17 +11,13 @@ import {
   BTN_SUBMIT,
   CARD,
   COLOR,
-  FIELD_ERROR,
   FORM_CARD,
-  INPUT,
   LABEL,
   LINK_ACCION,
   LINK_PELIGRO,
   TD,
   TH,
   VACIO,
-  ariaCampo,
-  erroresDRF,
   formatFecha,
   mensajeError,
 } from "./estilos";
@@ -44,7 +43,7 @@ const idBotonRotar = (id) => `rotar-secreto-${id}`;
 export default function DestinosWebhook({ destinos, cargando, error, recargar }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(DESTINO_EMPTY);
-  const [formErrors, setFormErrors] = useState({});
+  const { errores: formErrors, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
   const [saving, setSaving] = useState(false);
   const [accionError, setAccionError] = useState(null);
   const [ocupado, setOcupado] = useState(null);
@@ -53,21 +52,26 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
   // origen: id del destino rotado (para devolver el foco a su botón) o null si es alta.
   const [secretoNuevo, setSecretoNuevo] = useState(null);
 
-  const toggleEvento = (valor) =>
+  const toggleEvento = (valor) => {
     setForm((f) => ({
       ...f,
       eventos: f.eventos.includes(valor)
         ? f.eventos.filter((v) => v !== valor)
         : [...f.eventos, valor],
     }));
+    quitarError("eventos");
+  };
+
+  const cambiarCampo = (campo) => (e) => {
+    setForm((f) => ({ ...f, [campo]: e.target.value }));
+    quitarError(campo);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setFormErrors({});
-    if (form.eventos.length === 0) {
-      setFormErrors({ eventos: "Selecciona al menos un evento." });
-      return;
-    }
+    const motivos = validarDestino(form);
+    if (Object.keys(motivos).length) return mostrarErrores(motivos);
+    limpiarErrores();
     setSaving(true);
     try {
       const { data } = await api.post("/integraciones/destinos/", {
@@ -85,8 +89,8 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
       setShowForm(false);
       recargar();
     } catch (err) {
-      // El 400 por máximo de destinos activos llega como {"detail": "..."}.
-      setFormErrors(erroresDRF(err, "No se pudo crear el destino."));
+      // El 400 por máximo de destinos activos llega como {"detail": "..."}: aviso general
+      mostrarErrores(erroresDelServidor(err, Object.keys(DESTINO_EMPTY)));
     } finally {
       setSaving(false);
     }
@@ -178,7 +182,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
           aria-controls="form-destino"
           onClick={() => {
             setShowForm((v) => !v);
-            setFormErrors({});
+            limpiarErrores();
             setForm(DESTINO_EMPTY);
           }}
           className={BTN_PRIMARY}
@@ -202,57 +206,40 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
       )}
 
       {showForm && (
-        <form id="form-destino" onSubmit={handleSubmit} className={FORM_CARD}>
+        <form
+          id="form-destino"
+          ref={formRef}
+          onSubmit={handleSubmit}
+          noValidate
+          className={FORM_CARD}
+        >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="destino-nombre" className={LABEL}>
-                Nombre
-              </label>
-              <input
-                id="destino-nombre"
-                value={form.nombre}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, nombre: e.target.value }))
-                }
-                maxLength={100}
-                placeholder="ERP contabilidad"
-                className={INPUT}
-                {...ariaCampo(formErrors, "nombre", "destino-nombre-error")}
-              />
-              {formErrors.nombre && (
-                <p id="destino-nombre-error" className={FIELD_ERROR}>
-                  {formErrors.nombre}
-                </p>
-              )}
-            </div>
-            <div>
-              <label htmlFor="destino-url" className={LABEL}>
-                URL (https) <span className="text-red-500">*</span>
-              </label>
-              <input
-                id="destino-url"
-                type="url"
-                value={form.url}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, url: e.target.value }))
-                }
-                required
-                placeholder="https://erp.ejemplo.com/webhooks/checkit"
-                className={INPUT}
-                {...ariaCampo(formErrors, "url", "destino-url-error")}
-              />
-              {formErrors.url && (
-                <p id="destino-url-error" className={FIELD_ERROR}>
-                  {formErrors.url}
-                </p>
-              )}
-            </div>
-            <fieldset
-              className="sm:col-span-2"
-              {...ariaCampo(formErrors, "eventos", "destino-eventos-error")}
-            >
+            <CampoFormulario
+              id="destino-nombre"
+              etiqueta="Nombre"
+              value={form.nombre}
+              error={formErrors.nombre}
+              onChange={cambiarCampo("nombre")}
+              placeholder="ERP contabilidad"
+            />
+            <CampoFormulario
+              id="destino-url"
+              etiqueta="URL (https)"
+              obligatorio
+              type="url"
+              value={form.url}
+              error={formErrors.url}
+              onChange={cambiarCampo("url")}
+              placeholder="https://erp.ejemplo.com/webhooks/checkit"
+            />
+            {/* El error lo describen las casillas (reciben el foco): en el grupo se leería dos veces */}
+            <fieldset className="sm:col-span-2">
               <legend className={LABEL}>
-                Eventos <span className="text-red-500">*</span>
+                Eventos{" "}
+                <span aria-hidden="true" className="text-red-600">
+                  *
+                </span>
+                <span className="sr-only"> (elige al menos uno)</span>
               </legend>
               <div className="flex flex-wrap gap-4">
                 {EVENTOS_SALIENTES.map((ev) => (
@@ -264,6 +251,10 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                       type="checkbox"
                       checked={form.eventos.includes(ev.valor)}
                       onChange={() => toggleEvento(ev.valor)}
+                      aria-invalid={formErrors.eventos ? "true" : undefined}
+                      aria-describedby={
+                        formErrors.eventos ? "destino-eventos-error" : undefined
+                      }
                       className="rounded"
                     />
                     {ev.label}{" "}
@@ -274,17 +265,13 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                 ))}
               </div>
               {formErrors.eventos && (
-                <p id="destino-eventos-error" className={FIELD_ERROR}>
+                <ErrorCampo id="destino-eventos-error">
                   {formErrors.eventos}
-                </p>
+                </ErrorCampo>
               )}
             </fieldset>
           </div>
-          {formErrors.non_field_errors && (
-            <p role="alert" className="mt-3 text-xs text-red-600">
-              {formErrors.non_field_errors}
-            </p>
-          )}
+          <ErrorGeneral>{formErrors.general}</ErrorGeneral>
           <div className="mt-4 flex justify-end">
             <button type="submit" disabled={saving} className={BTN_SUBMIT}>
               {saving ? "Creando…" : "Crear destino"}

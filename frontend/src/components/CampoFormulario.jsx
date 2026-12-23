@@ -41,13 +41,18 @@ export function CampoFormulario({
           {ayuda}
         </p>
       )}
-      {error && (
-        <p id={`${id}-error`} className="mt-1 text-sm text-red-700">
-          <span aria-hidden="true">⚠ </span>
-          {error}
-        </p>
-      )}
+      {error && <ErrorCampo id={`${id}-error`}>{error}</ErrorCampo>}
     </div>
+  );
+}
+
+// El aviso de un campo, también para grupos que no caben en CampoFormulario (casillas)
+export function ErrorCampo({ id, children }) {
+  return (
+    <p id={id} className="mt-1 text-sm text-red-700">
+      <span aria-hidden="true">⚠ </span>
+      {children}
+    </p>
   );
 }
 

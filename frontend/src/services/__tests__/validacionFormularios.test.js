@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { erroresDelServidor, validarLogin, validarOperario, validarPropiedad } from "../validacionFormularios";
+import {
+  erroresDelServidor,
+  validarApiKey,
+  validarDestino,
+  validarLogin,
+  validarOperario,
+  validarPropiedad,
+} from "../validacionFormularios";
 
 const OPERARIO = { username: "juan_perez", email: "", first_name: "", last_name: "", password: "clave-larga-9" };
 const PROPIEDAD = { nombre: "Piso", direccion: "Calle 1", descripcion: "", external_id: "", plantilla_checklist: "" };
@@ -57,6 +64,50 @@ describe("validarOperario", () => {
   });
 });
 
+describe("validarApiKey", () => {
+  it("pide un nombre de hasta 100 caracteres, como el servidor", () => {
+    expect(validarApiKey({ nombre: "  " }).nombre).toMatch(/nombre/);
+    expect(validarApiKey({ nombre: "n".repeat(101) }).nombre).toMatch(/100 caracteres/);
+    expect(validarApiKey({ nombre: ` ${"🔑".repeat(100)} ` })).toEqual({});
+  });
+});
+
+describe("validarDestino", () => {
+  const DESTINO = { nombre: "", url: "https://erp.ejemplo.com/hooks", eventos: ["pdf.listo"] };
+
+  it("el nombre es opcional, con el tope del servidor", () => {
+    expect(validarDestino(DESTINO)).toEqual({});
+    expect(validarDestino({ ...DESTINO, nombre: "n".repeat(101) }).nombre).toMatch(/100 caracteres/);
+  });
+
+  it("pide la URL completa y con http o https", () => {
+    expect(validarDestino({ ...DESTINO, url: " " }).url).toMatch(/Escribe la URL/);
+    for (const url of ["erp.ejemplo.com", "ftp://erp.ejemplo.com", "https://", "https://a b.com"]) {
+      expect(validarDestino({ ...DESTINO, url }).url, url).toMatch(/https:\/\//);
+    }
+    expect(validarDestino({ ...DESTINO, url: `https://e.com/${"a".repeat(487)}` }).url).toMatch(/500 caracteres/);
+    expect(validarDestino({ ...DESTINO, url: `https://e.com/${"a".repeat(486)}` })).toEqual({});
+  });
+
+  it.each(["//erp.com", "javascript:alert(1)", "mailto:a@b.c"])("rechaza «%s»", (url) => {
+    expect(validarDestino({ ...DESTINO, url }).url).toMatch(/https:\/\//);
+  });
+
+  it("el protocolo en mayúsculas vale, como en el servidor", () => {
+    expect(validarDestino({ ...DESTINO, url: "HTTPS://ERP.com/hooks" })).toEqual({});
+  });
+
+  // https obligatorio, credenciales e IPs privadas: lo decide el servidor (en local admite http)
+  it.each(["http://localhost:8000/hooks", "https://10.0.0.1/x", "https://usuario:clave@erp.com"])(
+    "deja la URL «%s» al servidor",
+    (url) => expect(validarDestino({ ...DESTINO, url })).toEqual({}),
+  );
+
+  it("pide al menos un evento", () => {
+    expect(validarDestino({ ...DESTINO, eventos: [] }).eventos).toBe("Selecciona al menos un evento.");
+  });
+});
+
 describe("erroresDelServidor", () => {
   const campos = ["nombre", "direccion"];
   const con = (status, data) => ({ response: { status, data }, message: "mensaje del interceptor" });
@@ -71,6 +122,14 @@ describe("erroresDelServidor", () => {
       general: "Raro.",
     });
     expect(erroresDelServidor(con(403, { detail: "Sin permiso." }), campos)).toEqual({ general: "Sin permiso." });
+  });
+
+  // Los errores de los elementos de una lista llegan como objeto: {"eventos": {"0": ["…"]}}
+  it("no pierde los motivos anidados de una lista", () => {
+    expect(erroresDelServidor(con(400, { eventos: { 0: ["«x» no es una opción válida."] } }), ["eventos"])).toEqual({
+      eventos: "«x» no es una opción válida.",
+    });
+    expect(erroresDelServidor(con(400, { otro: { campo: ["Raro."] } }), campos)).toEqual({ general: "Raro." });
   });
 
   it("distingue sin conexión, demasiados intentos y fallo del servidor", () => {
