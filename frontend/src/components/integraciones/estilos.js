@@ -23,7 +23,6 @@ export const LINK_PELIGRO =
   "text-xs text-red-500 hover:underline font-medium disabled:opacity-50";
 export const ALERT_ERROR =
   "mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700";
-export const FIELD_ERROR = "mt-1 text-xs text-red-600";
 export const VACIO = "px-5 py-10 text-center text-slate-400 text-sm";
 export const CODE =
   "font-mono text-xs bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded";
@@ -57,30 +56,4 @@ export const mensajeError = (err, fallback) => {
   const detail = err?.response?.data?.detail;
   if (status === 400 && typeof detail === "string") return detail;
   return fallback;
-};
-
-// Convierte la respuesta de error de DRF en { campo: "mensaje" } como hace admin.jsx.
-// DRF devuelve listas por campo; las unimos para pintarlas en una línea.
-// "detail" se pinta como error general del formulario.
-export const erroresDRF = (err, fallback) => {
-  const data = err?.response?.data;
-  if (err?.response?.status === 429 || !data || typeof data !== "object") {
-    return { non_field_errors: mensajeError(err, fallback) };
-  }
-  return Object.fromEntries(
-    Object.entries(data).map(([k, v]) => [
-      k === "detail" ? "non_field_errors" : k,
-      Array.isArray(v) ? v.join(" ") : String(v),
-    ]),
-  );
-};
-
-// Props de accesibilidad para un campo con posible error: aria-invalid y
-// aria-describedby apuntando al <p id={idError}> que lo explica.
-export const ariaCampo = (errores, campo, idError, ...otrosIds) => {
-  const ids = [...otrosIds, errores[campo] ? idError : null].filter(Boolean);
-  return {
-    "aria-invalid": errores[campo] ? true : undefined,
-    "aria-describedby": ids.length ? ids.join(" ") : undefined,
-  };
 };

@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import api from "../../services/api";
+import { useErroresFormulario } from "../../hooks/useErroresFormulario";
+import { erroresDelServidor, validarApiKey } from "../../services/validacionFormularios";
+import { CampoFormulario, ErrorGeneral } from "../CampoFormulario";
 import SecretoUnaVez from "./SecretoUnaVez";
 import useListado from "./useListado";
 import {
@@ -9,16 +12,11 @@ import {
   BTN_SUBMIT,
   CARD,
   COLOR,
-  FIELD_ERROR,
   FORM_CARD,
-  INPUT,
-  LABEL,
   LINK_PELIGRO,
   TD,
   TH,
   VACIO,
-  ariaCampo,
-  erroresDRF,
   formatFecha,
   mensajeError,
 } from "./estilos";
@@ -41,7 +39,7 @@ export default function ApiKeysSection() {
 
   const [showForm, setShowForm] = useState(false);
   const [nombre, setNombre] = useState("");
-  const [formErrors, setFormErrors] = useState({});
+  const { errores: formErrors, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
   const [saving, setSaving] = useState(false);
   const [revocando, setRevocando] = useState(null);
   const [eliminando, setEliminando] = useState(null);
@@ -53,7 +51,9 @@ export default function ApiKeysSection() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setFormErrors({});
+    const motivos = validarApiKey({ nombre });
+    if (Object.keys(motivos).length) return mostrarErrores(motivos);
+    limpiarErrores();
     setSaving(true);
     try {
       const { data } = await api.post("/integraciones/api-keys/", {
@@ -64,7 +64,7 @@ export default function ApiKeysSection() {
       setShowForm(false);
       recargar();
     } catch (err) {
-      setFormErrors(erroresDRF(err, "No se pudo crear la API key."));
+      mostrarErrores(erroresDelServidor(err, ["nombre"]));
     } finally {
       setSaving(false);
     }
@@ -149,7 +149,7 @@ export default function ApiKeysSection() {
           aria-controls="form-api-key"
           onClick={() => {
             setShowForm((v) => !v);
-            setFormErrors({});
+            limpiarErrores();
             setNombre("");
           }}
           className={BTN_PRIMARY}
@@ -173,35 +173,29 @@ export default function ApiKeysSection() {
       )}
 
       {showForm && (
-        <form id="form-api-key" onSubmit={handleSubmit} className={FORM_CARD}>
+        <form
+          id="form-api-key"
+          ref={formRef}
+          onSubmit={handleSubmit}
+          noValidate
+          className={FORM_CARD}
+        >
           <h3 className="text-base font-semibold text-slate-800 mb-4">
             Crear API key
           </h3>
-          <div>
-            <label htmlFor="api-key-nombre" className={LABEL}>
-              Nombre descriptivo <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="api-key-nombre"
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              required
-              maxLength={100}
-              placeholder="Guesty producción"
-              className={INPUT}
-              {...ariaCampo(formErrors, "nombre", "api-key-nombre-error")}
-            />
-            {formErrors.nombre && (
-              <p id="api-key-nombre-error" className={FIELD_ERROR}>
-                {formErrors.nombre}
-              </p>
-            )}
-          </div>
-          {formErrors.non_field_errors && (
-            <p role="alert" className="mt-3 text-xs text-red-600">
-              {formErrors.non_field_errors}
-            </p>
-          )}
+          <CampoFormulario
+            id="api-key-nombre"
+            etiqueta="Nombre descriptivo"
+            obligatorio
+            value={nombre}
+            error={formErrors.nombre}
+            onChange={(e) => {
+              setNombre(e.target.value);
+              quitarError("nombre");
+            }}
+            placeholder="Guesty producción"
+          />
+          <ErrorGeneral>{formErrors.general}</ErrorGeneral>
           <div className="mt-4 flex justify-end">
             <button type="submit" disabled={saving} className={BTN_SUBMIT}>
               {saving ? "Creando…" : "Crear API key"}

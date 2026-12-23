@@ -1,5 +1,5 @@
-// Validación de login, propiedades y operarios antes de enviar, y reparto de los errores del
-// servidor por campo. Las reglas copian las del backend (users/ y propiedades/) y nunca son más
+// Validación de login, propiedades, operarios e integraciones antes de enviar, y reparto de los errores del
+// servidor por campo. Las reglas copian las del backend (users/, propiedades/ e integraciones/) y nunca son más
 // estrictas: lo que aquí pase dudoso lo decide él.
 
 // Como el servidor: sin espacios en los extremos y un emoji como un carácter
@@ -52,6 +52,33 @@ export const validarOperario = ({ first_name, last_name, username, email, passwo
     password: motivoClave(password),
   });
 
+// Integraciones (integraciones/serializers.py)
+export const validarApiKey = ({ nombre }) =>
+  conError({ nombre: vacio(nombre) ? "Escribe un nombre para la API key." : largo(nombre, 100) });
+
+// Solo la forma de la URL. https obligatorio, credenciales e IPs privadas los decide el
+// servidor: en local admite http y es quien sabe qué destinos se permiten
+const motivoUrl = (url) => {
+  if (vacio(url)) return "Escribe la URL del destino.";
+  let protocolo;
+  try {
+    protocolo = new URL(url.trim()).protocol;
+  } catch {
+    protocolo = null;
+  }
+  if (protocolo !== "https:" && protocolo !== "http:") {
+    return "Escribe la URL completa, como https://erp.ejemplo.com/webhooks.";
+  }
+  return largo(url, 500);
+};
+
+export const validarDestino = ({ nombre, url, eventos }) =>
+  conError({
+    nombre: largo(nombre, 100),
+    url: motivoUrl(url),
+    eventos: eventos.length === 0 && "Selecciona al menos un evento.",
+  });
+
 const SIN_CONEXION = "No hay conexión con el servidor. Revisa tu red e inténtalo de nuevo.";
 const FALLO_SERVIDOR = "El servidor no ha podido completar la petición. Inténtalo de nuevo.";
 
@@ -63,6 +90,15 @@ export const falloGeneral = (err) => {
   return status >= 500 ? FALLO_SERVIDOR : null;
 };
 
+// Los textos de un error de DRF: una lista, o un objeto por posición si es de un elemento de una
+// lista ({"0": ["…"]})
+const textosDe = (valor) =>
+  typeof valor === "string"
+    ? [valor]
+    : valor && typeof valor === "object"
+      ? Object.values(valor).flatMap(textosDe)
+      : [];
+
 // DRF manda una lista de mensajes por campo. Lo que no sea de un campo del formulario va a
 // `general`: que ningún motivo se quede sin enseñar
 export const erroresDelServidor = (err, campos) => {
@@ -73,7 +109,7 @@ export const erroresDelServidor = (err, campos) => {
   const sueltos = [];
   if (data && typeof data === "object") {
     for (const [clave, valor] of Object.entries(data)) {
-      const texto = [valor].flat().filter((m) => typeof m === "string").join(" ");
+      const texto = textosDe(valor).join(" ");
       if (!texto) continue;
       if (campos.includes(clave)) errores[clave] = texto;
       else sueltos.push(texto);
