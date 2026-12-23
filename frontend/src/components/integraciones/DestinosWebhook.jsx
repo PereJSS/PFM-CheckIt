@@ -258,7 +258,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                       className="rounded"
                     />
                     {ev.label}{" "}
-                    <span className="font-mono text-xs text-slate-400">
+                    <span className="font-mono text-xs text-slate-500">
                       {ev.valor}
                     </span>
                   </label>

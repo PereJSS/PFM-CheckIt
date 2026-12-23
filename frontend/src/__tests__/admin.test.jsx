@@ -23,7 +23,7 @@ const conEstado = (status, data) =>
   Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
 
 const PROPIEDAD = { id: 7, nombre: "Piso Centro", direccion: "C/ Mayor 1" };
-const OPERARIO = { id: 3, username: "operario1", first_name: "", last_name: "", email: "" };
+const OPERARIO = { id: 3, username: "operario1", nombre: "Ana Ruiz", email: "" };
 
 // Respuestas por ruta; lo que no esté, lista vacía
 const responder = (rutas) =>
@@ -93,7 +93,7 @@ describe("Admin: peticiones fallidas", () => {
 
     render(<Admin />);
     await user.click(screen.getByRole("tab", { name: "Propiedades" }));
-    await user.click(await screen.findByRole("button", { name: "Eliminar" }));
+    await user.click(await screen.findByRole("button", { name: "Eliminar propiedad Piso Centro" }));
 
     expect(await screen.findByText(/No se pudo eliminar la propiedad/)).toBeTruthy();
   });
@@ -105,7 +105,7 @@ describe("Admin: peticiones fallidas", () => {
 
     render(<Admin />);
     await user.click(screen.getByRole("tab", { name: "Operarios" }));
-    await user.click(await screen.findByRole("button", { name: "Dar de baja" }));
+    await user.click(await screen.findByRole("button", { name: "Dar de baja a Ana Ruiz" }));
 
     expect(await screen.findByText(/No se pudo dar de baja al operario/)).toBeTruthy();
   });
@@ -121,7 +121,7 @@ describe("Admin: peticiones fallidas", () => {
 
     render(<Admin />);
     await user.click(screen.getByRole("tab", { name: "Propiedades" }));
-    await user.click(await screen.findByRole("button", { name: "Eliminar" }));
+    await user.click(await screen.findByRole("button", { name: "Eliminar propiedad Piso Centro" }));
 
     expect(await screen.findByText("No se pudieron cargar las propiedades.")).toBeTruthy();
   });
@@ -133,10 +133,46 @@ describe("Admin: peticiones fallidas", () => {
 
     render(<Admin />);
     await user.click(screen.getByRole("tab", { name: "Propiedades" }));
-    await user.click(await screen.findByRole("button", { name: "Eliminar" }));
+    await user.click(await screen.findByRole("button", { name: "Eliminar propiedad Piso Centro" }));
     expect(await screen.findByText("No se pudo eliminar la propiedad. Inténtalo de nuevo.")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+    await user.click(screen.getByRole("button", { name: "Eliminar propiedad Piso Centro" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+});
+
+// En la lista de botones de un lector de pantalla, «Eliminar, Eliminar…» no dice de qué fila es cada uno
+describe("Admin: nombre accesible de los botones de cada fila", () => {
+  it("los de propiedades dicen cuál y empiezan por el texto visible", async () => {
+    responder({ "/propiedades/": [PROPIEDAD, { ...PROPIEDAD, id: 8, nombre: "Ático Sol" }] });
+    const user = userEvent.setup();
+
+    render(<Admin />);
+    await user.click(screen.getByRole("tab", { name: "Propiedades" }));
+
+    for (const nombre of ["Piso Centro", "Ático Sol"]) {
+      for (const accion of ["Editar", "Eliminar"]) {
+        const boton = await screen.findByRole("button", { name: `${accion} propiedad ${nombre}` });
+        expect(boton.textContent).toBe(accion);
+      }
+    }
+  });
+
+  it("las descargas dicen la inspección, también mientras se generan", async () => {
+    const inspeccion = { id: 12, estado: "COMPLETADA", fecha_creacion: "2026-12-01T10:00:00Z" };
+    api.get.mockImplementation((url) => {
+      if (url === "/inspecciones/") return Promise.resolve({ data: [inspeccion] });
+      if (url.startsWith("/inspecciones/")) return new Promise(() => {}); // descarga sin acabar
+      return Promise.resolve({ data: [] });
+    });
+    const user = userEvent.setup();
+
+    render(<Admin />);
+    expect(
+      await screen.findByRole("button", { name: "Paquete probatorio de la inspección 12" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Descargar PDF de la inspección 12" }));
+
+    expect(await screen.findByRole("button", { name: "Generando… PDF de la inspección 12" })).toBeTruthy();
   });
 });

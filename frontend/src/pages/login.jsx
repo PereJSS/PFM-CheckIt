@@ -101,7 +101,6 @@ export default function Login() {
               type="password"
               name="password"
               autoComplete="current-password"
-              placeholder="••••••••"
               value={credentials.password}
               onChange={handleChange}
               error={errores.password}

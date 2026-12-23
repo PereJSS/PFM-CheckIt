@@ -177,7 +177,7 @@ export default function EntregasWebhook({ destinos }) {
                         <div className="font-mono text-xs text-slate-800">
                           {e.evento}
                         </div>
-                        <div className="text-xs text-slate-400">
+                        <div className="text-xs text-slate-500">
                           {e.inspeccion ? `Inspección #${e.inspeccion}` : "—"}
                         </div>
                       </td>
@@ -201,7 +201,7 @@ export default function EntregasWebhook({ destinos }) {
                       <td
                         className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                       >
-                        {e.error || <span className="text-slate-400">—</span>}
+                        {e.error || <span className="text-slate-500">—</span>}
                       </td>
                       <td className={TD}>
                         {reintentable(e, instante) && (

@@ -44,7 +44,7 @@ export default function WebhooksSalientesSection() {
 
       {/* 404: el backend desplegado aún no expone estos endpoints. */}
       {noDisponible ? (
-        <div className={`${CARD} px-5 py-10 text-center text-slate-400 text-sm`}>
+        <div className={`${CARD} px-5 py-10 text-center text-slate-500 text-sm`}>
           Los webhooks salientes aún no están disponibles en este servidor.
         </div>
       ) : (

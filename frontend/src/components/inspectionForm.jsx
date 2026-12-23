@@ -328,6 +328,7 @@ function CameraModal({ onCapture, onClose }) {
           {error ? (
             <div className="flex flex-col items-center gap-4 px-8 text-center">
               <svg
+                aria-hidden="true"
                 className="w-10 h-10 text-slate-500"
                 fill="none"
                 viewBox="0 0 24 24"
@@ -345,6 +346,7 @@ function CameraModal({ onCapture, onClose }) {
           ) : (
             <video
               ref={videoRef}
+              aria-label="Vista previa de la cámara"
               autoPlay
               playsInline
               muted
@@ -960,7 +962,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                     if (errorDescripcion) setErrorDescripcion(motivoDescripcionNoValida(texto));
                   }}
                   placeholder="Ej: Arañazo profundo en la puerta del armario…"
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white placeholder:text-slate-500 resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                 />
                 {/* Siempre montado: el error se anuncia al aparecer */}
                 <p id="descripcion-error" role="alert" className="mt-1 text-xs font-medium text-red-700">
@@ -990,6 +992,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                 className="flex flex-col items-center gap-3 p-6 rounded-xl border-2 border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50 transition w-full"
               >
                 <svg
+                  aria-hidden="true"
                   className="w-8 h-8 text-slate-600"
                   fill="none"
                   viewBox="0 0 24 24"
@@ -1037,7 +1040,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                 onClick={terminarDano}
                 className="min-h-11 text-sm text-slate-600 hover:text-slate-900 transition"
               >
-                ← Volver
+                <span aria-hidden="true">← </span>Volver
               </button>
             </div>
           )}

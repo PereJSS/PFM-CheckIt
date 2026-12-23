@@ -329,7 +329,7 @@ export default function EventosSection() {
                           {formatFecha(ev.recibido)}
                         </td>
                         <td
-                          className={`${TD} font-mono text-xs text-slate-400`}
+                          className={`${TD} font-mono text-xs text-slate-500`}
                         >
                           {ev.inspeccion ? `#${ev.inspeccion}` : "—"}
                         </td>
@@ -337,7 +337,7 @@ export default function EventosSection() {
                           className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                         >
                           {ev.error || (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-slate-500">—</span>
                           )}
                         </td>
                         <td className={`${TD} whitespace-nowrap`}>
@@ -371,7 +371,7 @@ export default function EventosSection() {
                         <tr id={`evento-detalle-${ev.id}`}>
                           <td colSpan={8} className={`${TD} bg-slate-50`}>
                             {!detalle ? (
-                              <p className="text-xs text-slate-400">
+                              <p className="text-xs text-slate-600">
                                 Cargando detalle…
                               </p>
                             ) : detalle.error ? (
@@ -388,9 +388,7 @@ export default function EventosSection() {
                                       {detalle.datos.api_key.prefijo}_…)
                                     </span>
                                   ) : (
-                                    <span className="text-slate-400">
-                                      eliminada
-                                    </span>
+                                    <span>eliminada</span>
                                   )}
                                   {detalle.datos.procesado && (
                                     <>

@@ -9,7 +9,7 @@ export const CARD =
 export const FORM_CARD =
   "mb-6 bg-white border border-slate-200 rounded-xl p-6 shadow-sm";
 export const INPUT =
-  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500";
+  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500";
 export const LABEL = "block text-xs font-medium text-slate-500 mb-1";
 export const BTN_PRIMARY =
   "inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition";
@@ -20,10 +20,10 @@ export const BTN_SECONDARY =
 export const LINK_ACCION =
   "text-xs text-blue-600 hover:underline font-medium disabled:opacity-50";
 export const LINK_PELIGRO =
-  "text-xs text-red-500 hover:underline font-medium disabled:opacity-50";
+  "text-xs text-red-700 hover:underline font-medium disabled:opacity-50";
 export const ALERT_ERROR =
   "mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700";
-export const VACIO = "px-5 py-10 text-center text-slate-400 text-sm";
+export const VACIO = "px-5 py-10 text-center text-slate-500 text-sm";
 export const CODE =
   "font-mono text-xs bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded";
 export const PRE =
