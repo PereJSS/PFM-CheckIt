@@ -259,8 +259,9 @@ describe("InspectionForm: correcciones de la revisión (PWA, sesión 3)", () => 
       offline.saveEvidenceOffline.mockRejectedValue(new Error("QuotaExceededError"));
       const dialogo = await abrir();
       elegir();
-      expect(await within(dialogo).findByRole("alert")).toBeTruthy();
-      expect(within(dialogo).getByText(/La última foto no se ha guardado/)).toBeTruthy();
+      // La región de aviso ya está, vacía, al abrir: hay que esperar al texto, no a la región
+      const aviso = await within(dialogo).findByText(/La última foto no se ha guardado/);
+      expect(aviso.closest('[role="alert"]')).toBeTruthy();
     });
   });
 });
