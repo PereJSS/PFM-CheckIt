@@ -21,10 +21,13 @@ from django.conf.urls.static import static
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
 import integraciones.schema  # noqa: F401  (registra la extensión y anotaciones OpenAPI)
 import core.schema  # noqa: F401
+from users.throttles import limitar_login_admin
 from users.views import ThrottledLogoutView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView, MeView, OperariosView, OperarioDetailView, RegisterAdminView, ValidarInvitacionView
 
 urlpatterns = [
     
+    # Antes que admin.site.urls, que trae esta misma ruta sin límite de intentos
+    path('admin/login/', limitar_login_admin(admin.site.login)),
     path('admin/', admin.site.urls),
     
     # Alta de administrador, solo con invitación
