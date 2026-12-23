@@ -202,7 +202,7 @@ export default function ChecklistFlow({
         onClick={() => setEstanciaId(null)}
         className={`self-start min-h-11 px-3 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 ${FOCO}`}
       >
-        ← Estancias
+        <span aria-hidden="true">← </span>Estancias
       </button>
       <h3 id="estancia-titulo" ref={tituloEstancia} tabIndex={-1}
         className="text-base font-semibold text-slate-900 focus:outline-none">

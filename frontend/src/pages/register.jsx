@@ -50,7 +50,7 @@ function Marco({ children }) {
         {children}
         <p className="text-center text-sm text-slate-600 mt-6">
           ¿Ya tienes cuenta?{" "}
-          <Link to="/login" className="text-blue-600 font-medium hover:underline">
+          <Link to="/login" className="text-blue-600 font-medium underline">
             Inicia sesión
           </Link>
         </p>
@@ -199,7 +199,7 @@ export default function Register() {
       <div>
         <label htmlFor={id} className={LABEL}>
           {etiqueta}
-          {props.required && <span className="text-red-600"> *</span>}
+          {props.required && <span aria-hidden="true" className="text-red-600"> *</span>}
         </label>
         <input
           id={id}
@@ -295,7 +295,7 @@ export default function Register() {
           <Titulo className="">¡Cuenta creada!</Titulo>
           <p className="text-sm text-slate-600 mt-1">
             Te llevamos al inicio de sesión…{" "}
-            <Link to="/login" className="text-blue-600 font-medium hover:underline">
+            <Link to="/login" className="text-blue-600 font-medium underline">
               Ir ahora
             </Link>
           </p>

@@ -544,7 +544,7 @@ export default function InspectionPage() {
                     }}
                     className="shrink-0 text-sm text-slate-500 hover:text-slate-800 font-medium transition"
                   >
-                    ← Volver
+                    <span aria-hidden="true">← </span>Volver
                   </button>
                 </div>
                 <InspectionForm

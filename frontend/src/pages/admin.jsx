@@ -761,6 +761,7 @@ export default function AdminPage() {
                               <button
                                 onClick={() => handleDownload(insp.id, "pdf")}
                                 disabled={downloading !== null}
+                                aria-label={`${downloading === `pdf-${insp.id}` ? "Generando… PDF" : "Descargar PDF"} de la inspección ${insp.id}`}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
                               >
                                 {downloading === `pdf-${insp.id}`
@@ -770,6 +771,7 @@ export default function AdminPage() {
                               <button
                                 onClick={() => handleDownload(insp.id, "paquete")}
                                 disabled={downloading !== null}
+                                aria-label={`${downloading === `paquete-${insp.id}` ? "Preparando… paquete" : "Paquete"} probatorio de la inspección ${insp.id}`}
                                 title="ZIP con las fotos originales, los sellos de tiempo, el manifiesto y el PDF, verificable sin CheckIt"
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-700 text-xs font-semibold ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-50 transition"
                               >
@@ -973,13 +975,15 @@ export default function AdminPage() {
                           <div className="flex gap-2">
                             <button
                               onClick={() => openEditProp(p)}
+                              aria-label={`Editar propiedad ${p.nombre}`}
                               className="text-xs text-blue-600 hover:underline font-medium"
                             >
                               Editar
                             </button>
                             <button
                               onClick={() => handleDeleteProp(p.id)}
-                              className="text-xs text-red-500 hover:underline font-medium"
+                              aria-label={`Eliminar propiedad ${p.nombre}`}
+                              className="text-xs text-red-700 hover:underline font-medium"
                             >
                               Eliminar
                             </button>
@@ -1114,7 +1118,8 @@ export default function AdminPage() {
                         <td className="px-5 py-3.5">
                           <button
                             onClick={() => handleDeleteOp(o.id)}
-                            className="text-xs text-red-500 hover:underline font-medium"
+                            aria-label={`Dar de baja a ${o.nombre}`}
+                            className="text-xs text-red-700 hover:underline font-medium"
                           >
                             Dar de baja
                           </button>
