@@ -261,6 +261,17 @@ python manage.py crear_invitacion [--email cliente@empresa.com] [--dias 7]
 
 Imprime el enlace una sola vez (`…/register#invitacion=<token>`); en la BD solo queda la huella sha256 del token. Con `--email`, solo vale para ese email. Caduca a los 7 días (1–30). Las invitaciones se ven en `/admin/` en solo lectura; borrar una la revoca. El enlace es una credencial: mándalo por un canal privado, no lo pegues en chats o tickets con registro.
 
+## Baja y supresión de operarios
+
+Dar de baja a un operario desde el panel solo desactiva su cuenta. Para borrar después sus datos personales (p. ej. si pide la supresión), desde la Shell de Render:
+
+```bash
+python manage.py pseudonymize_operator <id>            # enseña qué haría
+python manage.py pseudonymize_operator <id> --confirm  # lo hace; no se puede deshacer
+```
+
+Borra nombre, correo y contraseña, y cambia el usuario por `operario-<id>`, también en el historial de `/admin/`. Sus inspecciones se conservan y siguen siendo verificables: el manifiesto sellado no lleva datos del operario. **No cambia** los PDF ya emitidos, los paquetes descargados, las copias de seguridad ni lo que alguien haya escrito en notas o descripciones.
+
 ## Datos de demo
 
 Desde checkIt/ con entorno virtual activo:
