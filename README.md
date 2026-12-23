@@ -465,7 +465,7 @@ La documentación es pública porque la usan los integradores de PMS:
 
 El esquema se valida con `python manage.py spectacular --validate --fail-on-warn` (también en el CI).
 
-Límites (respuesta `429` con `Retry-After`): auditoría pública, login (por IP **y** por username), refresco, cierre de sesión, registro, comprobación de invitaciones, subida de fotos (por usuario) y webhooks de entrada; ver las variables `*_THROTTLE_RATE`. La IP del cliente se toma de `X-Forwarded-For` según `NUM_PROXIES`. Los contadores viven en la caché: en producción define `REDIS_URL` para que sean compartidos entre procesos.
+Límites (respuesta `429` con `Retry-After`): auditoría pública, login (por IP **y** por username; el de `/admin/` comparte contadores con el de la API), refresco, cierre de sesión, registro, comprobación de invitaciones, subida de fotos (por usuario) y webhooks de entrada; ver las variables `*_THROTTLE_RATE`. La IP del cliente se toma de `X-Forwarded-For` según `NUM_PROXIES`. Los contadores viven en la caché: en producción define `REDIS_URL` para que sean compartidos entre procesos.
 
 ---
 
