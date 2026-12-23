@@ -1,5 +1,5 @@
 """Rotación de refresh tokens: cada refresco entrega uno nuevo y anula el anterior,
-logout que anula el refresh en el servidor y limpieza diaria de los caducados."""
+logout que anula el refresh en el servidor y limpieza periódica de los caducados."""
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -176,10 +176,10 @@ class LimpiezaTest(_Base):
         self.assertFalse(OutstandingToken.objects.exists())
         self.assertFalse(BlacklistedToken.objects.exists())
 
-    def test_esta_programada_a_diario(self):
+    def test_esta_programada_cada_hora(self):
         tareas = {e['task']: e for e in settings.CELERY_BEAT_SCHEDULE.values()}
         self.assertIn('users.tasks.purgar_tokens_caducados', tareas)
-        self.assertEqual(tareas['users.tasks.purgar_tokens_caducados']['schedule'], 24 * 3600.0)
+        self.assertEqual(tareas['users.tasks.purgar_tokens_caducados']['schedule'], 3600.0)
 
 
 class OpenApiAuthTest(APITestCase):

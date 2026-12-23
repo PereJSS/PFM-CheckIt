@@ -33,6 +33,17 @@ class PmsEventDataTest(BaseIntegracionTest):
         self.assertEqual(self._post_webhook(body).status_code, 202)
         self.assertEqual(WebhookEvent.objects.get().payload, {'data': {}})
 
+    def test_property_id_mas_largo_que_external_id_devuelve_400(self, _delay):
+        self.assertEqual(self._post_webhook(_checkout('largo', property_id='x' * 101)).status_code, 400)
+        self.assertEqual(WebhookEvent.objects.count(), 0)
+        # El tope se mira tras quitar los espacios
+        self.assertEqual(self._post_webhook(_checkout('justo', property_id=f" {'x' * 100} ")).status_code, 202)
+
+    def test_property_id_con_caracter_nulo_devuelve_400(self, _delay):
+        # PostgreSQL no admite el carácter nulo en JSONB: sería un 500
+        self.assertEqual(self._post_webhook(_checkout(property_id='A\x00B')).status_code, 400)
+        self.assertEqual(WebhookEvent.objects.count(), 0)
+
 
 class PurgeOldEventsTest(BaseIntegracionTest):
     def _event(self, event_id, estado, days):
@@ -89,10 +100,11 @@ class PurgeOldEventsTest(BaseIntegracionTest):
             services.purge_old_events()
         self.assertEqual(self._ids(), {'reabierto'})
 
-    def test_la_purga_esta_programada_cada_hora(self):
-        entry = settings.CELERY_BEAT_SCHEDULE['purgar-eventos-pms']
-        self.assertEqual(entry['task'], tasks.purge_pms_events.name)
-        self.assertEqual(entry['schedule'], 3600.0)
+    def test_las_purgas_estan_programadas_cada_hora(self):
+        # Con 24 h no llegarían a correr si se despliega a diario: el beat cuenta de cero
+        schedule = {e['task']: e['schedule'] for e in settings.CELERY_BEAT_SCHEDULE.values()}
+        for task in (tasks.purge_pms_events, tasks.purgar_entregas_webhook):
+            self.assertEqual(schedule[task.name], 3600.0)
 
 
 class TrimStoredEventsMigrationTest(BaseIntegracionTest):
