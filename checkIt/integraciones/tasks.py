@@ -71,3 +71,11 @@ def purgar_entregas_webhook():
     from .salientes import purgar_entregas_antiguas
 
     return purgar_entregas_antiguas()
+
+
+@shared_task(time_limit=600, soft_time_limit=540)
+def purge_pms_events():
+    """Tarea periódica (Celery beat): borra los eventos del PMS sin inspección más antiguos que la retención."""
+    from .services import purge_old_events
+
+    return purge_old_events()
