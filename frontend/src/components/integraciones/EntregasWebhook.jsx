@@ -1,5 +1,6 @@
 import { useState } from "react";
 import api from "../../services/api";
+import EmptyValue from "../EmptyValue";
 import useListado from "./useListado";
 import {
   ALERT_ERROR,
@@ -178,7 +179,7 @@ export default function EntregasWebhook({ destinos }) {
                           {e.evento}
                         </div>
                         <div className="text-xs text-slate-500">
-                          {e.inspeccion ? `Inspección #${e.inspeccion}` : "—"}
+                          {e.inspeccion ? `Inspección #${e.inspeccion}` : <EmptyValue label="Sin inspección" />}
                         </div>
                       </td>
                       <td
@@ -193,7 +194,7 @@ export default function EntregasWebhook({ destinos }) {
                       </td>
                       <td className={`${TD} text-slate-500`}>{e.intentos}</td>
                       <td className={`${TD} font-mono text-xs text-slate-500`}>
-                        {e.ultimo_codigo ?? "—"}
+                        {e.ultimo_codigo ?? <EmptyValue />}
                       </td>
                       <td className={`${TD} text-slate-500 whitespace-nowrap`}>
                         {formatFecha(e.creada)}
@@ -201,7 +202,7 @@ export default function EntregasWebhook({ destinos }) {
                       <td
                         className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                       >
-                        {e.error || <span className="text-slate-500">—</span>}
+                        {e.error || <span className="text-slate-500"><EmptyValue label="Sin error" /></span>}
                       </td>
                       <td className={TD}>
                         {reintentable(e, instante) && (

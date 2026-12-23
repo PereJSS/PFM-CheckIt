@@ -5,6 +5,7 @@ import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
 import { CampoFormulario, ErrorGeneral } from "../components/CampoFormulario";
+import EmptyValue from "../components/EmptyValue";
 import { useErroresFormulario } from "../hooks/useErroresFormulario";
 import { erroresDelServidor, validarOperario, validarPropiedad } from "../services/validacionFormularios";
 import { useTituloPagina } from "../hooks/useTituloPagina";
@@ -632,10 +633,11 @@ export default function AdminPage() {
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
+                    <label htmlFor="inspeccion-propiedad" className="block text-xs font-medium text-slate-500 mb-1">
                       Propiedad
                     </label>
                     <select
+                      id="inspeccion-propiedad"
                       value={form.propiedad}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, propiedad: e.target.value }))
@@ -651,10 +653,11 @@ export default function AdminPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
+                    <label htmlFor="inspeccion-operario" className="block text-xs font-medium text-slate-500 mb-1">
                       Operario
                     </label>
                     <select
+                      id="inspeccion-operario"
                       value={form.operario}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, operario: e.target.value }))
@@ -689,6 +692,13 @@ export default function AdminPage() {
               <div className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
                 {error}
               </div>
+            )}
+
+            {inspections.some((insp) => insp.estado === "COMPLETADA") && (
+              <p id="paquete-ayuda" className="mb-3 text-xs text-slate-600">
+                <span className="font-semibold">Paquete probatorio:</span> ZIP con las fotos originales, los sellos
+                de tiempo, el manifiesto y el PDF, verificable sin CheckIt.
+              </p>
             )}
 
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
@@ -734,7 +744,7 @@ export default function AdminPage() {
                           {insp.propiedad_nombre}
                         </td>
                         <td className="px-5 py-3.5 text-slate-600">
-                          {insp.operario_nombre ?? "—"}
+                          {insp.operario_nombre ?? <EmptyValue />}
                         </td>
                         <td className="px-5 py-3.5 text-slate-600">
                           {new Date(insp.fecha_creacion).toLocaleDateString(
@@ -772,7 +782,7 @@ export default function AdminPage() {
                                 onClick={() => handleDownload(insp.id, "paquete")}
                                 disabled={downloading !== null}
                                 aria-label={`${downloading === `paquete-${insp.id}` ? "Preparando… paquete" : "Paquete"} probatorio de la inspección ${insp.id}`}
-                                title="ZIP con las fotos originales, los sellos de tiempo, el manifiesto y el PDF, verificable sin CheckIt"
+                                aria-describedby="paquete-ayuda"
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-700 text-xs font-semibold ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-50 transition"
                               >
                                 {downloading === `paquete-${insp.id}`
@@ -966,10 +976,10 @@ export default function AdminPage() {
                           {p.direccion}
                         </td>
                         <td className="px-5 py-3.5 text-slate-600 italic">
-                          {p.descripcion || "—"}
+                          {p.descripcion || <EmptyValue />}
                         </td>
                         <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                          {p.external_id || "—"}
+                          {p.external_id || <EmptyValue />}
                         </td>
                         <td className="px-5 py-3.5">
                           <div className="flex gap-2">
@@ -1113,7 +1123,7 @@ export default function AdminPage() {
                           {o.username}
                         </td>
                         <td className="px-5 py-3.5 text-slate-600">
-                          {o.email || "—"}
+                          {o.email || <EmptyValue />}
                         </td>
                         <td className="px-5 py-3.5">
                           <button

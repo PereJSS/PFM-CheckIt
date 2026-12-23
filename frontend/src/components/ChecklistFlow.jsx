@@ -161,9 +161,9 @@ export default function ChecklistFlow({
   if (!estancia) {
     return (
       <section aria-labelledby="checklist-titulo" className="flex flex-col gap-2">
-        <h3 id="checklist-titulo" className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+        <h2 id="checklist-titulo" className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
           Checklist · {checklist.plantilla_nombre}
-        </h3>
+        </h2>
         <ul className="flex flex-col gap-2">
           {checklist.estancias.map((e) => {
             const { marcados, total } = progreso(e);
@@ -204,10 +204,10 @@ export default function ChecklistFlow({
       >
         <span aria-hidden="true">← </span>Estancias
       </button>
-      <h3 id="estancia-titulo" ref={tituloEstancia} tabIndex={-1}
+      <h2 id="estancia-titulo" ref={tituloEstancia} tabIndex={-1}
         className="text-base font-semibold text-slate-900 focus:outline-none">
         {estancia.nombre}
-      </h3>
+      </h2>
       <ul className="flex flex-col gap-3">
         {estancia.puntos.map((p) => (
           <Punto

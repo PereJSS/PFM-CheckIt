@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import api from "../../services/api";
+import EmptyValue from "../EmptyValue";
 import useListado from "./useListado";
 import {
   ALERT_ERROR,
@@ -331,13 +332,13 @@ export default function EventosSection() {
                         <td
                           className={`${TD} font-mono text-xs text-slate-500`}
                         >
-                          {ev.inspeccion ? `#${ev.inspeccion}` : "—"}
+                          {ev.inspeccion ? `#${ev.inspeccion}` : <EmptyValue label="Sin inspección" />}
                         </td>
                         <td
                           className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                         >
                           {ev.error || (
-                            <span className="text-slate-500">—</span>
+                            <span className="text-slate-500"><EmptyValue label="Sin error" /></span>
                           )}
                         </td>
                         <td className={`${TD} whitespace-nowrap`}>

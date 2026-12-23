@@ -3,6 +3,7 @@ import api from "../../services/api";
 import { useErroresFormulario } from "../../hooks/useErroresFormulario";
 import { erroresDelServidor, validarDestino } from "../../services/validacionFormularios";
 import { CampoFormulario, ErrorCampo, ErrorGeneral } from "../CampoFormulario";
+import EmptyValue from "../EmptyValue";
 import SecretoUnaVez from "./SecretoUnaVez";
 import {
   ALERT_ERROR,
@@ -324,7 +325,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                     </td>
                     {/* Texto opaco que identifica el secreto (p. ej. "whsec_…9f3a"). */}
                     <td className={`${TD} font-mono text-xs text-slate-500`}>
-                      {d.secreto_prefijo || "—"}
+                      {d.secreto_prefijo || <EmptyValue />}
                     </td>
                     <td className={`${TD} text-slate-500 whitespace-nowrap`}>
                       {formatFecha(d.creado)}

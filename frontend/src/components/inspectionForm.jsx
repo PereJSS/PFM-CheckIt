@@ -870,9 +870,9 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
 
       <section aria-labelledby={checklist?.tiene_checklist ? "otras-fotos-titulo" : undefined}>
       {checklist?.tiene_checklist && (
-        <h3 id="otras-fotos-titulo" className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
+        <h2 id="otras-fotos-titulo" className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
           Otras fotos
-        </h3>
+        </h2>
       )}
 
       {/* Tarjeta principal del flujo de inspección. */}
