@@ -4,6 +4,7 @@ import { useTituloPagina } from "../hooks/useTituloPagina";
 import api, { salir } from "../services/api";
 import {
   getRejectedEvidences,
+  keepOnlyChecklists,
   reintentarEvidencia,
   removeOfflineEvidence,
   syncPendingEvidences,
@@ -57,6 +58,21 @@ const subirGuardada = (evidence) =>
 const REINTENTO_MS = 30000;
 // Aviso al quitar la última rechazada (descartada, reintentada o corregida)
 const NO_QUEDAN_RECHAZADAS = "No quedan fotos rechazadas en este móvil.";
+
+// Inspecciones en las que el operario puede seguir trabajando
+const isActive = (i) => i.estado === "PENDIENTE" || i.estado === "EN_PROGRESO";
+
+// Los checklists guardados son para trabajar sin red: si no se pueden borrar, no estorba
+const pruneChecklists = (ids) =>
+  keepOnlyChecklists(ids).catch((e) =>
+    console.warn("No se pudieron borrar los checklists guardados en el móvil", e),
+  );
+
+// Salir navega a /login y cortaría el borrado: se le espera, pero no más de un segundo
+// (otra pestaña puede tener bloqueada la base de datos)
+const LOGOUT_WAIT_MS = 1000;
+const logOut = () =>
+  Promise.race([pruneChecklists([]), new Promise((r) => setTimeout(r, LOGOUT_WAIT_MS))]).then(salir);
 
 export default function InspectionPage() {
   // Estado principal de la pantalla del operario.
@@ -116,7 +132,11 @@ export default function InspectionPage() {
   const cargar = () =>
     api
       .get("/inspecciones/")
-      .then((res) => setInspecciones(res.data))
+      .then((res) => {
+        setInspecciones(res.data);
+        // Las terminadas o reasignadas ya no necesitan su copia en el móvil
+        pruneChecklists(res.data.filter(isActive).map((i) => i.id));
+      })
       .catch(() => setError("No se pudieron cargar las inspecciones."))
       .finally(() => setLoading(false));
 
@@ -320,9 +340,7 @@ export default function InspectionPage() {
   }, []);
 
   // Solo se muestran inspecciones en curso o pendientes de completar.
-  const activas = inspecciones.filter(
-    (i) => i.estado === "PENDIENTE" || i.estado === "EN_PROGRESO",
-  );
+  const activas = inspecciones.filter(isActive);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -335,8 +353,8 @@ export default function InspectionPage() {
             Operario
           </span>
           <button
-            // Anula el refresh en el servidor, limpia tokens y va a /login
-            onClick={salir}
+            // Borra los checklists del móvil, anula el refresh en el servidor y va a /login
+            onClick={logOut}
             className="text-sm text-slate-500 hover:text-slate-800 transition font-medium"
           >
             Cerrar sesión

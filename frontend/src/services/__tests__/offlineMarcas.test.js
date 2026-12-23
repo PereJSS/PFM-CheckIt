@@ -43,6 +43,7 @@ const {
   syncPendingMarcas,
   guardarChecklistCache,
   leerChecklistCache,
+  keepOnlyChecklists,
 } = await import("../offline");
 
 const rechazo = (status, error) => {
@@ -116,5 +117,18 @@ describe("caché del checklist", () => {
     await guardarChecklistCache(7, { tiene_checklist: true, estancias: [] });
     expect(await leerChecklistCache(7)).toEqual({ tiene_checklist: true, estancias: [] });
     expect(await leerChecklistCache(8)).toBeNull();
+  });
+
+  it("solo conserva los de las inspecciones indicadas y no toca las marcas pendientes", async () => {
+    const pendientes = await getMarcasPendientes();
+    await guardarMarcaOffline({ inspectionId: 7, puntoId: 99, resultado: "OK", marcadoEnDispositivo: "2026-12-23T10:00:00Z" });
+    for (const id of [7, 8, 9]) await guardarChecklistCache(id, { tiene_checklist: true });
+    await keepOnlyChecklists(["8"]);
+    expect(await leerChecklistCache(7)).toBeNull();
+    expect(await leerChecklistCache(8)).not.toBeNull();
+    expect(await leerChecklistCache(9)).toBeNull();
+    await keepOnlyChecklists([]);
+    expect(await leerChecklistCache(8)).toBeNull();
+    expect(await getMarcasPendientes()).toHaveLength(pendientes.length + 1);
   });
 });

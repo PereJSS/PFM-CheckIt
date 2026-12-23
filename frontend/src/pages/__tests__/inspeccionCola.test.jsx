@@ -21,6 +21,7 @@ vi.mock("../../services/offline", () => ({
   removeOfflineEvidence: vi.fn(),
   reintentarEvidencia: vi.fn(),
   syncPendingMarcas: vi.fn(),
+  keepOnlyChecklists: vi.fn().mockResolvedValue(undefined),
   EVENTO_BD_BLOQUEADA: "checkit-bd-bloqueada",
 }));
 // El formulario se sustituye por uno que solo «guarda una foto»
