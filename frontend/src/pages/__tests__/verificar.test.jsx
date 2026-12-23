@@ -42,6 +42,24 @@ const datos = (cambios = {}) => ({
   ...cambios,
 });
 
+// Texto de todo lo que describe al campo (ayuda y error)
+const avisoDe = (campo) =>
+  (campo.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id).textContent)
+    .join(" ");
+const campoClave = () => screen.getByLabelText(/clave de verificación/i);
+const campoFoto = () => screen.getByLabelText(/^foto/i);
+
+function pintar() {
+  render(
+    <MemoryRouter>
+      <Verificar />
+    </MemoryRouter>,
+  );
+}
+
 async function comprobar(clave = CLAVE) {
   const usuario = userEvent.setup();
   render(
@@ -91,10 +109,7 @@ describe("Verificar: qué sale del navegador", () => {
 
   it("con una clave mal formada no consulta", async () => {
     await comprobar("abc");
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      expect.stringMatching(/64 caracteres/),
-    );
+    expect(avisoDe(campoClave())).toMatch(/debe tener 64 caracteres/);
     expect(consultarVerificacion).not.toHaveBeenCalled();
     expect(calculateSHA256).not.toHaveBeenCalled();
   });
@@ -108,7 +123,7 @@ describe("Verificar: qué sale del navegador", () => {
     );
     await usuario.type(screen.getByLabelText(/clave de verificación/i), CLAVE);
     await usuario.click(screen.getByRole("button", { name: /comprobar/i }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/elige la foto/i);
+    expect(avisoDe(campoFoto())).toMatch(/elige la foto/i);
     expect(consultarVerificacion).not.toHaveBeenCalled();
   });
 
@@ -465,7 +480,6 @@ describe("Verificar: cuando algo no cuadra", () => {
 
   it.each([
     [{ tipo: "no_encontrada" }, /no hay prueba de esta foto.*original/is],
-    [{ tipo: "formato" }, /64 caracteres/],
     [{ tipo: "espera", segundos: 42 }, /42 s/],
     [{ tipo: "espera", segundos: null }, /espera un momento/i],
     [{ tipo: "servidor" }, /no ha podido responder/i],
@@ -557,14 +571,15 @@ describe("Verificar: uso", () => {
     await waitFor(() => expect(document.activeElement).toBe(encabezado));
   });
 
-  it("un error de la clave se asocia al campo y le lleva el foco", async () => {
+  it("un error de la clave sale bajo el campo, asociado, y le lleva el foco", async () => {
     await comprobar("abc");
-    const alerta = await screen.findByRole("alert");
-    const campo = screen.getByLabelText(/clave de verificación/i);
+    const campo = campoClave();
     expect(campo.getAttribute("aria-invalid")).toBe("true");
-    expect(campo.getAttribute("aria-describedby")).toContain(alerta.id);
-    expect(document.activeElement).toBe(campo);
-    expect(screen.getByLabelText(/foto/i).getAttribute("aria-invalid")).toBe("false");
+    expect(avisoDe(campo)).toMatch(/64 caracteres, tal como aparece en el acta.*debe tener 64/);
+    await waitFor(() => expect(document.activeElement).toBe(campo));
+    expect(campoFoto().getAttribute("aria-invalid")).not.toBe("true");
+    // Es del campo, no un aviso general
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("un error de la foto se asocia al campo y le lleva el foco", async () => {
@@ -576,19 +591,66 @@ describe("Verificar: uso", () => {
     );
     await usuario.type(screen.getByLabelText(/clave de verificación/i), CLAVE);
     await usuario.click(screen.getByRole("button", { name: /comprobar/i }));
-    const alerta = await screen.findByRole("alert");
-    const campo = screen.getByLabelText(/foto/i);
+    const campo = campoFoto();
     expect(campo.getAttribute("aria-invalid")).toBe("true");
-    expect(campo.getAttribute("aria-describedby")).toContain(alerta.id);
-    expect(document.activeElement).toBe(campo);
+    expect(avisoDe(campo)).toMatch(/elige la foto/i);
+    await waitFor(() => expect(document.activeElement).toBe(campo));
+  });
+
+  it("sin foto y con la clave mal, avisa de los dos y enfoca la foto", async () => {
+    const usuario = userEvent.setup();
+    pintar();
+    await usuario.type(campoClave(), "abc");
+    await usuario.click(screen.getByRole("button", { name: /comprobar/i }));
+    expect(avisoDe(campoFoto())).toMatch(/elige la foto/i);
+    expect(avisoDe(campoClave())).toMatch(/debe tener 64/);
+    await waitFor(() => expect(document.activeElement).toBe(campoFoto()));
+    expect(calculateSHA256).not.toHaveBeenCalled();
+  });
+
+  it("corregir un campo quita su aviso y deja el del otro", async () => {
+    const usuario = userEvent.setup();
+    pintar();
+    await usuario.type(campoClave(), "abc");
+    await usuario.click(screen.getByRole("button", { name: /comprobar/i }));
+    await usuario.type(campoClave(), "d");
+    expect(campoClave().getAttribute("aria-invalid")).not.toBe("true");
+    expect(avisoDe(campoClave())).not.toMatch(/debe tener/);
+    expect(campoFoto().getAttribute("aria-invalid")).toBe("true");
+    await usuario.upload(campoFoto(), new File(["bytes"], "foto.jpg"));
+    expect(campoFoto().getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("si el servidor rechaza el formato de la clave, lo dice en el campo", async () => {
+    consultarVerificacion.mockResolvedValue({ tipo: "formato" });
+    await comprobar();
+    await waitFor(() => expect(campoClave().getAttribute("aria-invalid")).toBe("true"));
+    expect(avisoDe(campoClave())).toMatch(/debe tener 64/);
+    await waitFor(() => expect(document.activeElement).toBe(campoClave()));
+  });
+
+  it("corregir un campo retira el aviso general que ya no vale", async () => {
+    consultarVerificacion.mockResolvedValue({ tipo: "no_encontrada" });
+    const usuario = await comprobar();
+    await screen.findByRole("alert");
+    await usuario.type(campoClave(), "d");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("los dos campos son obligatorios", () => {
+    pintar();
+    expect(campoFoto().getAttribute("aria-required")).toBe("true");
+    expect(campoClave().getAttribute("aria-required")).toBe("true");
   });
 
   it("un error del servidor no señala ningún campo", async () => {
     consultarVerificacion.mockResolvedValue({ tipo: "red" });
     await comprobar();
     await screen.findByRole("alert");
-    expect(screen.getByLabelText(/clave de verificación/i).getAttribute("aria-invalid")).toBe("false");
-    expect(screen.getByLabelText(/clave de verificación/i).getAttribute("aria-describedby")).not.toContain("error");
+    expect(campoClave().getAttribute("aria-invalid")).not.toBe("true");
+    expect(campoClave().getAttribute("aria-describedby")).not.toContain("error");
+    // Un fallo que no es de un campo recibe el foco
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("alert")));
   });
 
   it("corregir un campo retira el resultado anterior", async () => {

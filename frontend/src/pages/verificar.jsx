@@ -7,16 +7,16 @@ import { Link } from "react-router-dom";
 import { consultarVerificacion } from "../services/verificacion";
 import { calculateSHA256 } from "../utils/hash";
 import { useTituloPagina } from "../hooks/useTituloPagina";
+import { useErroresFormulario } from "../hooks/useErroresFormulario";
+import { ErrorCampo, ErrorGeneral } from "../components/CampoFormulario";
 import { base64ABytes, comprobarRespuesta, normalizarClave } from "../utils/verificacion";
 
 const CLAVE_HEX = /^[0-9a-f]{64}$/;
 const MENSAJE_FORMATO = "La clave debe tener 64 caracteres hexadecimales, tal como aparece en el acta.";
-const ID_ERROR = "verificar-error";
 
 const MENSAJES_DE_ERROR = {
   no_encontrada:
     "Con esta clave no hay prueba de esta foto. Puede que la clave esté mal copiada, que la foto no sea de esa inspección o que no sea el archivo original: una copia recomprimida (por ejemplo, reenviada por WhatsApp) tiene otra huella.",
-  formato: MENSAJE_FORMATO,
   servidor: "El servicio no ha podido responder. Vuelve a intentarlo dentro de un rato.",
   red: "No se ha podido contactar con el servicio. Revisa tu conexión y vuelve a intentarlo.",
   tiempo: "El servicio tarda demasiado: puede estar despertando. Vuelve a intentarlo en un minuto.",
@@ -329,36 +329,26 @@ export default function Verificar() {
   const [foto, setFoto] = useState(null);
   const [clave, setClave] = useState("");
   const [fase, setFase] = useState("inicio");
-  const [error, setError] = useState(null);
-  const [campoErroneo, setCampoErroneo] = useState(null);
   const [resultado, setResultado] = useState(null);
-  const campoFoto = useRef(null);
-  const campoClave = useRef(null);
+  const { errores, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
 
   const ocupada = fase === "calculando" || fase === "consultando";
 
   useTituloPagina("Verificar una foto");
 
-  const errorDeCampo = (campo, referencia, mensaje) => {
-    setCampoErroneo(campo);
-    setError(mensaje);
-    referencia.current?.focus();
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (ocupada) return;
-    setError(null);
-    setCampoErroneo(null);
+    limpiarErrores();
     setResultado(null);
 
-    if (!foto) {
-      errorDeCampo("foto", campoFoto, "Elige la foto que quieres comprobar.");
-      return;
-    }
+    // Los dos a la vez; el foco va al primero (useErroresFormulario)
     const claveLimpia = normalizarClave(clave);
-    if (!CLAVE_HEX.test(claveLimpia)) {
-      errorDeCampo("clave", campoClave, MENSAJE_FORMATO);
+    const motivos = {};
+    if (!foto) motivos.foto = "Elige la foto que quieres comprobar.";
+    if (!CLAVE_HEX.test(claveLimpia)) motivos.clave = MENSAJE_FORMATO;
+    if (Object.keys(motivos).length) {
+      mostrarErrores(motivos);
       return;
     }
 
@@ -368,26 +358,42 @@ export default function Verificar() {
       try {
         huella = await calculateSHA256(foto);
       } catch {
-        setError("No se ha podido leer la foto. Prueba de nuevo o con otro navegador.");
+        mostrarErrores({ general: "No se ha podido leer la foto. Prueba de nuevo o con otro navegador." });
         return;
       }
 
       setFase("consultando");
       const respuesta = await consultarVerificacion(claveLimpia, huella);
+      if (respuesta.tipo === "formato") {
+        mostrarErrores({ clave: MENSAJE_FORMATO });
+        return;
+      }
       if (respuesta.tipo !== "ok") {
-        setError(mensajeDeError(respuesta));
+        mostrarErrores({ general: mensajeDeError(respuesta) });
         return;
       }
       setResultado({ huella, comprobacion: await comprobarRespuesta(huella, respuesta.datos) });
     } catch {
-      setError("No se ha podido completar la comprobación en este navegador. Prueba con otro.");
+      mostrarErrores({ general: "No se ha podido completar la comprobación en este navegador. Prueba con otro." });
     } finally {
       setFase("inicio");
     }
   };
 
-  const describeFoto = campoErroneo === "foto" ? `verificar-foto-ayuda ${ID_ERROR}` : "verificar-foto-ayuda";
-  const describeClave = campoErroneo === "clave" ? `verificar-clave-ayuda ${ID_ERROR}` : "verificar-clave-ayuda";
+  // Al cambiar un campo, ni el resultado ni el aviso general describen ya lo que hay en pantalla
+  const corregir = (campo) => {
+    setResultado(null);
+    quitarError(campo);
+    quitarError("general");
+  };
+
+  const describe = (campo) => [`verificar-${campo}-ayuda`, errores[campo] && `verificar-${campo}-error`].filter(Boolean).join(" ");
+  const obligatorio = (
+    <span aria-hidden="true" className="text-red-600">
+      {" "}
+      *
+    </span>
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-10">
@@ -397,7 +403,7 @@ export default function Verificar() {
           <p className="mt-1 text-sm text-slate-600">Inspecciones con pruebas verificables</p>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
+        <div ref={formRef} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
           <h1 className="text-lg font-semibold text-slate-800 mb-2">Verificar una foto</h1>
           <p className="text-sm text-slate-600 mb-1">
             Comprueba, con la clave que figura en el acta, que una foto está en un manifiesto sellado.
@@ -411,49 +417,53 @@ export default function Verificar() {
             <div>
               <label htmlFor="verificar-foto" className="block text-xs font-medium text-slate-600 mb-1.5">
                 Foto
+                {obligatorio}
               </label>
               <p id="verificar-foto-ayuda" className="text-xs text-slate-600 mb-1.5">
                 El archivo original del paquete probatorio.
               </p>
               <input
                 id="verificar-foto"
-                ref={campoFoto}
                 type="file"
-                aria-invalid={campoErroneo === "foto"}
-                aria-describedby={describeFoto}
+                aria-required="true"
+                aria-invalid={errores.foto ? "true" : undefined}
+                aria-describedby={describe("foto")}
                 disabled={ocupada}
                 onChange={(e) => {
                   setFoto(e.target.files?.[0] ?? null);
-                  setResultado(null);
+                  corregir("foto");
                 }}
-                className="w-full rounded-lg border border-slate-500 text-sm text-slate-700 file:mr-3 file:px-3 file:py-3 file:border-0 file:bg-slate-100 file:text-slate-700 file:font-medium"
+                className="w-full rounded-lg border border-slate-500 text-sm text-slate-700 file:mr-3 file:px-3 file:py-3 file:border-0 file:bg-slate-100 file:text-slate-700 file:font-medium aria-invalid:border-red-600"
               />
+              {errores.foto && <ErrorCampo id="verificar-foto-error">{errores.foto}</ErrorCampo>}
             </div>
 
             <div>
               <label htmlFor="verificar-clave" className="block text-xs font-medium text-slate-600 mb-1.5">
                 Clave de verificación
+                {obligatorio}
               </label>
               <p id="verificar-clave-ayuda" className="text-xs text-slate-600 mb-1.5">
                 64 caracteres, tal como aparece en el acta.
               </p>
               <input
                 id="verificar-clave"
-                ref={campoClave}
                 type="text"
                 value={clave}
-                aria-invalid={campoErroneo === "clave"}
-                aria-describedby={describeClave}
+                aria-required="true"
+                aria-invalid={errores.clave ? "true" : undefined}
+                aria-describedby={describe("clave")}
                 readOnly={ocupada}
                 onChange={(e) => {
                   setClave(e.target.value);
-                  setResultado(null);
+                  corregir("clave");
                 }}
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition aria-invalid:border-red-600"
               />
+              {errores.clave && <ErrorCampo id="verificar-clave-error">{errores.clave}</ErrorCampo>}
             </div>
 
             {/* aria-disabled y no disabled: un botón deshabilitado pierde el foco de quien acaba de pulsarlo */}
@@ -466,15 +476,9 @@ export default function Verificar() {
             </button>
           </form>
 
-          {error && (
-            <div
-              id={ID_ERROR}
-              role="alert"
-              className="mt-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700"
-            >
-              {error}
-            </div>
-          )}
+          <ErrorGeneral className="mt-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200">
+            {errores.general}
+          </ErrorGeneral>
 
           <div aria-live="polite" className="mt-3 text-xs text-slate-600 text-center min-h-4">
             {fase === "calculando" && "Calculando la huella de la foto..."}

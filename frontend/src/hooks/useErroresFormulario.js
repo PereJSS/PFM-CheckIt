@@ -17,7 +17,11 @@ export function useErroresFormulario() {
     enfocar.current = true;
     setErrores(nuevos);
   }, []);
-  const quitarError = useCallback((campo) => setErrores((previos) => ({ ...previos, [campo]: undefined })), []);
+  // Sin error que quitar, el mismo objeto: no repinta en cada tecla
+  const quitarError = useCallback(
+    (campo) => setErrores((previos) => (previos[campo] ? { ...previos, [campo]: undefined } : previos)),
+    [],
+  );
   const limpiarErrores = useCallback(() => setErrores({}), []);
 
   return { errores, formRef, mostrarErrores, quitarError, limpiarErrores };
