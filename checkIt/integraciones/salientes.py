@@ -700,5 +700,7 @@ def _borrar_por_lotes(cerradas, lote):
         ids = list(cerradas.order_by('pk').values_list('pk', flat=True)[:lote])
         if not ids:
             return borradas
+        # Se repite el filtro: una entrega o un evento del PMS reabiertos desde
+        # que se leyó su id no se borran.
         # Solo las filas de este modelo: borrar un evento deja sus entregas con SET_NULL
-        borradas += cerradas.model.objects.filter(pk__in=ids).delete()[1].get(cerradas.model._meta.label, 0)
+        borradas += cerradas.filter(pk__in=ids).delete()[1].get(cerradas.model._meta.label, 0)

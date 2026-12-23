@@ -371,6 +371,13 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 24 * 3600.0,
         'options': {'expires': 3600},
     },
+    # Eventos del PMS sin inspección (WEBHOOK_EVENTOS_RETENCION_DIAS). Cada hora y no cada 24 h:
+    # el beat empieza a contar de cero en cada despliegue
+    'purgar-eventos-pms': {
+        'task': 'integraciones.tasks.purge_pms_events',
+        'schedule': 3600.0,
+        'options': {'expires': 3600},
+    },
     # Refresh tokens caducados (registrados y anulados): ya no sirven y la tabla crecería sin fin
     'purgar-tokens-caducados': {
         'task': 'users.tasks.purgar_tokens_caducados',

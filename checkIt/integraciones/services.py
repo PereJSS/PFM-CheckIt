@@ -1,7 +1,10 @@
 import logging
+from datetime import timedelta
 
+from decouple import config
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from inspecciones.models import Inspeccion
@@ -9,8 +12,11 @@ from inspecciones.services.checklist import instanciar_checklist, plantilla_efec
 from propiedades.models import Propiedad
 
 from .models import WebhookEvent
+from .salientes import _borrar_por_lotes
 
 EVENTO_CHECKOUT = 'reservation.checkout'
+# Días que se conservan los eventos que no crearon inspección (ERROR/IGNORADO)
+EVENT_RETENTION_DAYS = config('WEBHOOK_EVENTOS_RETENCION_DIAS', default=90, cast=int)
 
 logger = logging.getLogger(__name__)
 
@@ -91,3 +97,17 @@ def reabrir_para_reproceso(evento):
         )
         evento.refresh_from_db()
     return evento.estado == WebhookEvent.Estado.RECIBIDO
+
+
+def purge_old_events(days=EVENT_RETENTION_DAYS, batch=500):
+    """
+    Borra por lotes los eventos ERROR/IGNORADO sin cambios desde hace más de `days`: cuenta el
+    último intento, para no borrar un error antiguo recién reprocesado. Los PROCESADO
+    se quedan (solo llevan property_id): sin ellos, un reenvío del PMS crearía otra
+    inspección. Los RECIBIDO siguen pendientes. Devuelve cuántos se borraron.
+    """
+    old = WebhookEvent.objects.annotate(last_attempt=Coalesce('procesado', 'recibido')).filter(
+        estado__in=[WebhookEvent.Estado.ERROR, WebhookEvent.Estado.IGNORADO],
+        last_attempt__lt=timezone.now() - timedelta(days=days),
+    )
+    return _borrar_por_lotes(old, batch)

@@ -36,6 +36,8 @@ class PmsWebhookSerializer(serializers.Serializer):
     Formato genérico de evento PMS:
     {"event_id": "evt_123", "event_type": "reservation.checkout",
      "provider": "guesty", "data": {"property_id": "LISTING-42", ...}}
+
+    De `data` solo sale lo que CheckIt usa: el PMS puede mandar datos del huésped (RGPD).
     """
     event_id = serializers.CharField(max_length=100)
     event_type = serializers.CharField(max_length=64)
@@ -54,7 +56,9 @@ class PmsWebhookSerializer(serializers.Serializer):
                     {'data': {'property_id': 'Obligatorio (texto o número) para reservation.checkout.'}}
                 )
             # Misma normalización que PropiedadSerializer.validate_external_id
-            attrs['data']['property_id'] = property_id
+            attrs['data'] = {'property_id': property_id}
+        else:
+            attrs['data'] = {}
         return attrs
 
 

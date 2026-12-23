@@ -200,6 +200,7 @@ El proyecto usa python-decouple. Variables disponibles:
 | `WEBHOOK_SALIENTE_MAX_DESTINOS` | No | Máximo de destinos activos por administrador (por defecto `10`) |
 | `WEBHOOK_SALIENTE_PERMITIR_LOCAL` | No | **Solo desarrollo.** Permite `http` y destinos locales o privados, desactivando la protección SSRF (por defecto `False`). Con `DEBUG=False` el arranque avisa (`integraciones.W001`) |
 | `WEBHOOK_ENTREGAS_RETENCION_DIAS` | No | Días que se conservan las entregas cerradas (entregadas o fallidas) antes de la purga diaria vía Celery beat (por defecto `90`) |
+| `WEBHOOK_EVENTOS_RETENCION_DIAS` | No | Días que se conservan los eventos recibidos del PMS que quedaron en `ERROR` o `IGNORADO` antes de la purga vía Celery beat, cada hora (por defecto `90`) |
 | `WEBHOOK_SALIENTE_GRACIA_SEG` | No | Segundos que el barrido del outbox deja a un evento recién registrado antes de despacharlo él (el despacho normal es al confirmar la transacción; por defecto `120`) |
 | `WEBHOOK_SALIENTE_VENTANA_HORAS` | No | Horas tras las que un evento del outbox que no se pudo despachar se descarta con un error en el log (por defecto `48`). Si el servicio está parado más tiempo, esos eventos no se envían |
 | `WEBHOOK_SALIENTE_MAX_INTENTOS_DESPACHO` | No | Intentos de despacho de un evento del outbox antes de descartarlo (por defecto `5`). Un fallo con la base de datos caída no gasta intentos |
@@ -410,6 +411,8 @@ Seguridad:
 - El evento solo puede crear inspecciones en propiedades del admin dueño de la clave.
 - Idempotencia por `(admin, provider, event_id)` + bloqueo de fila al procesar: los reintentos nunca duplican inspecciones.
 - `data.property_id` se normaliza (texto, sin espacios) igual que el `external_id` de la propiedad.
+- **Datos mínimos (RGPD):** de `data` solo se guarda `property_id`, y solo en `reservation.checkout`; lo demás que mande el PMS (p. ej. datos del huésped) se descarta al recibirlo. `event_id`, `provider`, `event_type` y `property_id` se guardan tal cual: no deben llevar datos personales.
+- Los eventos en `ERROR` o `IGNORADO` se borran a los `WEBHOOK_EVENTOS_RETENCION_DIAS` días del último intento. Los `PROCESADO` se conservan, porque evitan que un reenvío duplique la inspección.
 
 Procesamiento (`integraciones/tasks.py`): `reservation.checkout` crea una inspección `PENDIENTE` sin operario, que el admin asigna desde el panel. Si la propiedad no existe el evento queda en `ERROR` (visible en `/integraciones/eventos/`); otros tipos de evento quedan en `IGNORADO`. Si el broker Redis no responde (timeout de 2 s), el evento se procesa en línea para no perderlo. Si el procesamiento falla en línea o tras los 3 reintentos de Celery, el evento queda en `ERROR` con el motivo, y el PMS puede reenviarlo.
 
