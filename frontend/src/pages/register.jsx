@@ -16,7 +16,7 @@ const FORM_EMPTY = {
 };
 
 const INPUT =
-  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600";
+  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600";
 const LABEL = "block text-xs font-medium text-slate-600 mb-1";
 
 const leerInvitacion = (hash) =>
@@ -70,7 +70,7 @@ function Titulo({ children, className = "mb-2" }) {
     <h1
       ref={ref}
       tabIndex={-1}
-      className={`text-lg font-semibold text-slate-800 focus:outline-none ${className}`}
+      className={`text-lg font-semibold text-slate-800 focus:outline-hidden ${className}`}
     >
       {children}
     </h1>
@@ -264,7 +264,7 @@ export default function Register() {
         <button
           type="button"
           onClick={reintentar}
-          className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+          className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
         >
           Reintentar
         </button>
@@ -350,7 +350,7 @@ export default function Register() {
               role="alert"
               tabIndex={-1}
               data-error-general
-              className="text-sm text-red-700 focus:outline-none"
+              className="text-sm text-red-700 focus:outline-hidden"
             >
               <span aria-hidden="true">⚠ </span>
               {texto(general)}
@@ -360,7 +360,7 @@ export default function Register() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 motion-safe:transition mt-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 motion-safe:transition mt-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
           >
             {loading ? "Creando cuenta…" : "Crear cuenta"}
           </button>

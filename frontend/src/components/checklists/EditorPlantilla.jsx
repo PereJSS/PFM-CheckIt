@@ -40,7 +40,7 @@ const mensajesDeError = (data) => {
   return mensajes.length ? mensajes : ["No se pudo guardar la plantilla."];
 };
 
-const FOCO = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1";
+const FOCO = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1";
 const BOTON_MINI =
   `min-w-9 min-h-9 px-2 rounded border border-slate-400 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-30 ${FOCO}`;
 
@@ -121,7 +121,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
       {plantilla.id ? `Editar la plantilla «${plantilla.nombre}»` : "Nueva plantilla"}
     </h1>
     <form onSubmit={guardar} aria-labelledby="titulo-editor-plantilla"
-      className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col gap-5">
+      className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-6 flex flex-col gap-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="plantilla-nombre" className="block text-xs font-medium text-slate-500 mb-1">
@@ -137,7 +137,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
           />
         </div>
         <label className="flex items-center gap-2 text-sm text-slate-700 self-end">
-          <input type="checkbox" checked={porDefecto} onChange={(e) => setPorDefecto(e.target.checked)} />
+          <input type="checkbox" className="size-6 shrink-0" checked={porDefecto} onChange={(e) => setPorDefecto(e.target.checked)} />
           Plantilla por defecto del cliente
         </label>
       </div>
@@ -157,9 +157,9 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
       {estancias.map((e, i) => {
         const nombreEstancia = e.nombre || `estancia ${i + 1}`;
         return (
-          <fieldset key={e.clave} className="rounded-lg border border-slate-200 p-4 flex flex-col gap-3">
+          <fieldset key={e.clave} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4 flex flex-col gap-3">
             <legend className="sr-only">{nombreEstancia}</legend>
-            <div className="flex gap-2 items-center">
+            <div className="flex flex-wrap gap-2 items-center">
               <input
                 ref={campo(e.clave)}
                 aria-label={`Nombre de la estancia ${i + 1}`}
@@ -167,18 +167,21 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
                 maxLength={60}
                 required
                 onChange={(ev) => cambiarEstancia(i, () => ({ nombre: ev.target.value }))}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-500 text-sm font-semibold"
+                className="flex-1 min-w-40 px-3 py-2 rounded-lg border border-slate-500 text-sm font-semibold"
               />
-              <button type="button" className={BOTON_MINI} disabled={i === 0}
-                aria-label={`Subir estancia ${nombreEstancia}`} onClick={() => setEstancias((l) => mover(l, i, -1))}>↑</button>
-              <button type="button" className={BOTON_MINI} disabled={i === estancias.length - 1}
-                aria-label={`Bajar estancia ${nombreEstancia}`} onClick={() => setEstancias((l) => mover(l, i, 1))}>↓</button>
-              <button type="button" className={BOTON_MINI} disabled={estancias.length === 1}
-                aria-label={`Quitar estancia ${nombreEstancia}`}
-                onClick={() => {
-                  enfocar.current = (estancias[i - 1] || estancias[i + 1])?.clave;
-                  setEstancias((l) => l.filter((_, k) => k !== i));
-                }}>✕</button>
+              {/* Juntos: si no caben, bajan los tres a la vez */}
+              <div className="ml-auto flex gap-2">
+                <button type="button" className={BOTON_MINI} disabled={i === 0}
+                  aria-label={`Subir estancia ${nombreEstancia}`} onClick={() => setEstancias((l) => mover(l, i, -1))}>↑</button>
+                <button type="button" className={BOTON_MINI} disabled={i === estancias.length - 1}
+                  aria-label={`Bajar estancia ${nombreEstancia}`} onClick={() => setEstancias((l) => mover(l, i, 1))}>↓</button>
+                <button type="button" className={BOTON_MINI} disabled={estancias.length === 1}
+                  aria-label={`Quitar estancia ${nombreEstancia}`}
+                  onClick={() => {
+                    enfocar.current = (estancias[i - 1] || estancias[i + 1])?.clave;
+                    setEstancias((l) => l.filter((_, k) => k !== i));
+                  }}>✕</button>
+              </div>
             </div>
 
             <ul className="flex flex-col gap-2">
@@ -198,25 +201,28 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
                     <label className="flex items-center gap-2 min-h-9 text-xs text-slate-700">
                       <input
                         type="checkbox"
-                        className="w-5 h-5"
+                        className="size-6 shrink-0"
                         checked={p.requiere_foto}
                         onChange={(ev) => cambiarPunto(i, j, { requiere_foto: ev.target.checked })}
                       />
                       Foto obligatoria{" "}
                       <span className="sr-only">del punto {j + 1} de {nombreEstancia}</span>
                     </label>
-                    <button type="button" className={BOTON_MINI} disabled={j === 0}
-                      aria-label={`Subir punto ${nombrePunto}`}
-                      onClick={() => cambiarEstancia(i, (est) => ({ puntos: mover(est.puntos, j, -1) }))}>↑</button>
-                    <button type="button" className={BOTON_MINI} disabled={j === e.puntos.length - 1}
-                      aria-label={`Bajar punto ${nombrePunto}`}
-                      onClick={() => cambiarEstancia(i, (est) => ({ puntos: mover(est.puntos, j, 1) }))}>↓</button>
-                    <button type="button" className={BOTON_MINI} disabled={e.puntos.length === 1}
-                      aria-label={`Quitar punto ${nombrePunto}`}
-                      onClick={() => {
-                        enfocar.current = (e.puntos[j - 1] || e.puntos[j + 1])?.clave;
-                        cambiarEstancia(i, (est) => ({ puntos: est.puntos.filter((_, k) => k !== j) }));
-                      }}>✕</button>
+                    {/* Juntos: si no caben, bajan los tres a la vez */}
+                    <div className="ml-auto flex gap-2">
+                      <button type="button" className={BOTON_MINI} disabled={j === 0}
+                        aria-label={`Subir punto ${nombrePunto}`}
+                        onClick={() => cambiarEstancia(i, (est) => ({ puntos: mover(est.puntos, j, -1) }))}>↑</button>
+                      <button type="button" className={BOTON_MINI} disabled={j === e.puntos.length - 1}
+                        aria-label={`Bajar punto ${nombrePunto}`}
+                        onClick={() => cambiarEstancia(i, (est) => ({ puntos: mover(est.puntos, j, 1) }))}>↓</button>
+                      <button type="button" className={BOTON_MINI} disabled={e.puntos.length === 1}
+                        aria-label={`Quitar punto ${nombrePunto}`}
+                        onClick={() => {
+                          enfocar.current = (e.puntos[j - 1] || e.puntos[j + 1])?.clave;
+                          cambiarEstancia(i, (est) => ({ puntos: est.puntos.filter((_, k) => k !== j) }));
+                        }}>✕</button>
+                    </div>
                   </li>
                 );
               })}
@@ -246,7 +252,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
 
       {(conflicto || errores.length > 0 || avisoExterno) && (
         <div role="alert" ref={alerta} tabIndex={-1}
-          className="px-4 py-3 rounded-lg bg-red-50 text-red-800 border border-red-200 text-sm focus:outline-none">
+          className="px-4 py-3 rounded-lg bg-red-50 text-red-800 border border-red-200 text-sm focus:outline-hidden">
           {avisoExterno && <p>{avisoExterno}</p>}
           {conflicto ? (
             <div className="flex flex-wrap items-center gap-3">

@@ -2,7 +2,7 @@
 // textarea o select. Los formularios van con noValidate: el aviso del navegador sale en su
 // idioma, de uno en uno, y desaparece solo
 const BASE =
-  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600 disabled:opacity-50";
+  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600 disabled:opacity-50";
 
 export function CampoFormulario({
   id,
@@ -60,7 +60,7 @@ export function ErrorCampo({ id, children }) {
 export function ErrorGeneral({ children, className = "mt-3" }) {
   if (!children) return null;
   return (
-    <p role="alert" tabIndex={-1} data-error-general className={`text-sm text-red-700 focus:outline-none ${className}`}>
+    <p role="alert" tabIndex={-1} data-error-general className={`text-sm text-red-700 focus:outline-hidden ${className}`}>
       <span aria-hidden="true">⚠ </span>
       {children}
     </p>

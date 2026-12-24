@@ -273,7 +273,7 @@ function Resultado({ huella, comprobacion }) {
         id="verificar-resultado"
         ref={encabezado}
         tabIndex={-1}
-        className="text-base font-semibold text-slate-800 focus:outline-none"
+        className="text-base font-semibold text-slate-800 focus:outline-hidden"
       >
         Resultado
       </h2>
@@ -461,7 +461,7 @@ export default function Verificar() {
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition aria-invalid:border-red-600"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent transition aria-invalid:border-red-600"
               />
               {errores.clave && <ErrorCampo id="verificar-clave-error">{errores.clave}</ErrorCampo>}
             </div>

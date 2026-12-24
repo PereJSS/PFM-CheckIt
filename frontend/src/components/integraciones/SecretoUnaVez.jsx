@@ -39,7 +39,7 @@ export default function SecretoUnaVez({ titulo, valor, onCerrar }) {
         id={`${id}-titulo`}
         ref={tituloRef}
         tabIndex={-1}
-        className="text-sm font-semibold text-amber-900 focus:outline-none"
+        className="text-sm font-semibold text-amber-900 focus:outline-hidden"
       >
         {titulo}
       </h3>
@@ -60,7 +60,7 @@ export default function SecretoUnaVez({ titulo, valor, onCerrar }) {
           onFocus={(e) => e.target.select()}
           autoComplete="off"
           spellCheck={false}
-          className="w-full rounded-lg border border-amber-600 bg-white px-3 py-2 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="w-full rounded-lg border border-amber-600 bg-white px-3 py-2 font-mono text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
         />
         <button
           type="button"

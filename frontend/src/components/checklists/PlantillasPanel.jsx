@@ -10,7 +10,7 @@ import EditorPlantilla from "./EditorPlantilla";
 import { MODELOS, TITULO } from "./modelosPlantilla";
 
 const BASE_ACCION =
-  "min-h-9 px-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600";
+  "min-h-9 px-2 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600";
 const ACCION = `${BASE_ACCION} text-blue-700 hover:bg-blue-50`;
 const BORRAR = `${BASE_ACCION} text-red-700 hover:bg-red-50`;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;

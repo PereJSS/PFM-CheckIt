@@ -59,4 +59,4 @@ export const MODELOS = [
 
 // Encabezado que recibe el foco por programa: contorno solo si se llega con teclado
 export const TITULO =
-  "text-2xl font-semibold text-slate-900 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2";
+  "text-2xl font-semibold text-slate-900 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2";
