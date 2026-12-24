@@ -12,8 +12,9 @@ from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.utils import datetime_from_epoch
+from core.textos import motivo_texto_corto_no_valido, normalizar_texto_corto
 from . import invitaciones
-from .models import Invitacion, RotacionRefresh, User
+from .models import ClientBrand, Invitacion, RotacionRefresh, User
 
 logger = logging.getLogger(__name__)
 
@@ -229,3 +230,25 @@ class OperarioCreateSerializer(serializers.ModelSerializer):
             role=User.Role.OPERARIO,
         )
         return user
+
+
+class BrandNameSerializer(serializers.Serializer):
+    """Vacío quita el nombre del acta."""
+    display_name = serializers.CharField(allow_blank=True, trim_whitespace=False)
+
+    def to_internal_value(self, data):
+        # CharField convertiría un número en texto
+        if isinstance(data, dict) and not isinstance(data.get('display_name', ''), (str, type(None))):
+            raise serializers.ValidationError({'display_name': ['El nombre debe ser texto.']})
+        return super().to_internal_value(data)
+
+    def validate_display_name(self, value):
+        value = normalizar_texto_corto(value)
+        reason = motivo_texto_corto_no_valido(value, ClientBrand.NAME_MAX, 'El nombre')
+        if reason:
+            raise serializers.ValidationError(reason)
+        return value
+
+
+class LogoUploadSerializer(serializers.Serializer):
+    logo = serializers.FileField()

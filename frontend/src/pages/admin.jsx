@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import api, { salir } from "../services/api";
 import IntegracionesPanel from "../components/integraciones/IntegracionesPanel";
+import BrandPanel from "../components/BrandPanel";
 import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
@@ -111,6 +112,7 @@ const PESTANAS = [
   { id: "propiedades", label: "Propiedades" },
   { id: "operarios", label: "Operarios" },
   { id: "checklists", label: "Checklists" },
+  { id: "marca", label: "Marca" },
   { id: "integraciones", label: "Integraciones" },
 ];
 
@@ -1174,6 +1176,7 @@ export default function AdminPage() {
 
         {/* ── TAB: Integraciones ───────────────────────────────────────────── */}
         {tab === "checklists" && <PlantillasPanel onCambio={cargarPlantillas} />}
+        {tab === "marca" && <BrandPanel />}
         {tab === "integraciones" && <IntegracionesPanel />}
         </div>
       </main>

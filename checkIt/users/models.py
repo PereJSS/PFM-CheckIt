@@ -71,6 +71,25 @@ class User(AbstractUser):
         return f"{self.username} - {self.role_display()}"
 
 
+class ClientBrand(models.Model):
+    """Nombre y logotipo del cliente para sus actas. El logotipo vive aquí y no en el bucket,
+    que no deja borrar ni sobrescribir. No es una prueba: no entra en el manifiesto."""
+    NAME_MAX = 120
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='brand', verbose_name='Cliente')
+    display_name = models.CharField(max_length=NAME_MAX, blank=True, default='', verbose_name='Nombre en el acta')
+    # PNG ya procesado por users.branding.process_logo
+    logo = models.BinaryField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'marca de cliente'
+        verbose_name_plural = 'marcas de clientes'
+
+    def __str__(self):
+        return f'Marca del usuario {self.user_id}'
+
+
 class Invitacion(models.Model):
     """Enlace de un solo uso para darse de alta como administrador (cliente). Solo la crea el
     superusuario (`manage.py crear_invitacion`). El token en claro solo existe en el enlace;

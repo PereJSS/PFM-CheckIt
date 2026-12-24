@@ -11,7 +11,7 @@ from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 from PIL import Image as PILImage
-from reportlab.platypus import KeepTogether, Paragraph, Table
+from reportlab.platypus import Image, KeepTogether, Paragraph, Table
 
 from propiedades.models import PlantillaChecklist, Propiedad
 
@@ -390,6 +390,11 @@ class ReportLayoutTest(_WithInspection, TestCase):
         with PILImage.open(io.BytesIO(content)) as image:
             self.assertLessEqual(max(image.size), pdf_generator.MAX_PHOTO_SIDE)
 
+    def test_a_photo_made_to_waste_cpu_is_not_decoded(self):
+        from core.tests_images import jpeg_with_repeated_scans
+        self._photo(jpeg_with_repeated_scans(200))
+        self.assertIn('formato no compatible', _text(self._story()))
+
     def test_a_truncated_photo_leaves_a_notice(self):
         content = _jpeg((1200, 900))
         self._photo(content[:len(content) // 2])
@@ -426,3 +431,77 @@ class ReportLayoutTest(_WithInspection, TestCase):
         # pdf_signer pone el sello de la firma en (370, 792)-(575, 835) de la última página
         self.assertLess(pdf_generator.PAGE_H - pdf_generator.TOP_MARGIN, 792)
         self.assertLess(pdf_generator.MARGIN + pdf_generator.BRAND_WIDTH, 370)
+
+
+class ReportBrandTest(_WithInspection, TestCase):
+    """Marca del cliente en el acta (#26)."""
+
+    def _brand(self, user=None, **fields):
+        from users.models import ClientBrand
+        return ClientBrand.objects.create(user=user or self.admin, **fields)
+
+    def _logo(self, size=(300, 100)):
+        out = io.BytesIO()
+        PILImage.new('RGBA', size, (15, 118, 110, 128)).save(out, 'PNG')
+        return out.getvalue()
+
+    def _images(self):
+        return [f for f in _walk(self._story()) if isinstance(f, Image)]
+
+    def test_without_a_brand_nothing_changes(self):
+        text = _text(self._story())
+        self.assertNotIn('encargada por', text)
+        self.assertNotIn('logotipo', text)
+        self.assertEqual(self._images(), [])
+
+    def test_shows_who_ordered_it_and_who_signs(self):
+        self._brand(display_name='Casa <b>Ejemplo</b> & hijos', logo=self._logo())
+        text = _text(self._story())
+        self.assertTrue(text.startswith('Inspección encargada por\nCasa <b>Ejemplo</b> & hijos\nActa de inspección'))
+        self.assertIn('La firma y los sellos de tiempo los gestiona CheckIt', text)
+        self.assertEqual(len(self._images()), 1)
+        self.assertIn(b'%PDF', self._render()[:8])
+
+    def test_only_the_brand_of_the_owner_of_the_property(self):
+        other = User.objects.create_user(username='otra', password='x', role=User.Role.ADMIN)
+        self._brand(user=other, display_name='Otra gestora', logo=self._logo())
+        self.assertNotIn('Otra gestora', _text(self._story()))
+        self.assertEqual(self._images(), [])
+
+    def test_the_logo_keeps_its_shape_inside_its_box(self):
+        brand = self._brand(display_name='X')
+        for size in ((800, 40), (300, 300), (40, 800), (1, 1)):
+            brand.logo = self._logo(size)
+            brand.save()
+            image, = self._images()
+            self.assertLessEqual(image.drawWidth, pdf_generator.LOGO_W + 0.01)
+            self.assertLessEqual(image.drawHeight, pdf_generator.LOGO_H + 0.01)
+            self.assertAlmostEqual(image.drawWidth / image.drawHeight, size[0] / size[1], places=3)
+
+    def test_a_logo_without_name_and_a_name_without_logo(self):
+        brand = self._brand(logo=self._logo())
+        # El rótulo sale siempre: un logotipo solo parecería el de quien emite o firma el acta
+        self.assertTrue(_text(self._story()).startswith('Inspección encargada por\nActa de inspección'))
+        self.assertEqual(len(self._images()), 1)
+        type(brand).objects.filter(pk=brand.pk).update(logo=None, display_name='Casa')
+        self.assertIn('encargada por\nCasa', _text(self._story()))
+
+    def test_a_broken_logo_does_not_stop_the_report(self):
+        self._brand(display_name='Casa', logo=self._logo()[:-40])  # la cabecera vale; los píxeles, no
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            self.assertIn('encargada por\nCasa', _text(self._story()))
+        self.assertIn(b'%PDF', self._render()[:8])
+
+    def test_the_longest_name_fits(self):
+        self._brand(display_name='W' * 120, logo=self._logo((800, 40)))
+        self.assertIn(b'%PDF', self._render()[:8])
+
+    def test_the_brand_does_not_change_what_is_sealed(self):
+        from unittest.mock import patch
+        from .services.manifiesto import construir_manifiesto
+        self._photo()
+        # Las sales son aleatorias: se fijan para poder comparar
+        with patch('inspecciones.services.manifiesto.secrets.token_hex', return_value='ab' * 16):
+            before = construir_manifiesto(self.insp)
+            self._brand(display_name='Casa', logo=self._logo())
+            self.assertEqual(construir_manifiesto(self.insp), before)

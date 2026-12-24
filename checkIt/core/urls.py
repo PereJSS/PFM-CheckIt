@@ -22,7 +22,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, Sp
 import integraciones.schema  # noqa: F401  (registra la extensión y anotaciones OpenAPI)
 import core.schema  # noqa: F401
 from users.throttles import limitar_login_admin
-from users.views import ThrottledLogoutView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView, MeView, OperariosView, OperarioDetailView, RegisterAdminView, ValidarInvitacionView
+from users.views import BrandLogoView, BrandView, ThrottledLogoutView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView, MeView, OperariosView, OperarioDetailView, RegisterAdminView, ValidarInvitacionView
 
 urlpatterns = [
     
@@ -43,6 +43,10 @@ urlpatterns = [
     # Gestión de operarios (solo admins)
     path('api/v1/usuarios/operarios/', OperariosView.as_view(), name='operarios'),
     path('api/v1/usuarios/operarios/<int:pk>/', OperarioDetailView.as_view(), name='operario-detail'),
+
+    # Nombre y logotipo del cliente en sus actas
+    path('api/v1/brand/', BrandView.as_view(), name='brand'),
+    path('api/v1/brand/logo/', BrandLogoView.as_view(), name='brand-logo'),
     
     # Documentación OpenAPI pública (la consumen los integradores de PMS)
     path('api/v1/schema/', SpectacularAPIView.as_view(), name='schema'),

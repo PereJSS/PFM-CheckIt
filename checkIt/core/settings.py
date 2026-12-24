@@ -225,6 +225,8 @@ REST_FRAMEWORK = {
         'integraciones': config('INTEGRACIONES_THROTTLE_RATE', default='120/min'),
         'auditoria': config('AUDIT_THROTTLE_RATE', default='30/min'),
         'verificacion': config('VERIFICACION_THROTTLE_RATE', default='30/min'),
+        # Por usuario. Subir el logotipo decodifica una imagen
+        'brand': config('BRAND_THROTTLE_RATE', default='30/min'),
         # Cada paquete lee todas las fotos del storage: cuota propia y baja
         'paquete': config('PAQUETE_THROTTLE_RATE', default='10/hour'),
         # Por usuario. Cada subida consulta la TSA; el móvil sube de una en una y reintenta

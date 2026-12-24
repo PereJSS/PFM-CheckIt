@@ -21,6 +21,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     CondPageBreak,
     Flowable,
+    Image,
     KeepTogether,
     PageBreak,
     Paragraph,
@@ -30,6 +31,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 from reportlab.platypus.doctemplate import LayoutError
+
+from core.images import has_too_many_scans
 
 from ..models import Inspeccion, caracter_prohibido_en_descripcion
 
@@ -53,6 +56,7 @@ TOP_MARGIN = 2.1 * cm
 BRAND_WIDTH = 3 * cm
 CONTENT_W = PAGE_W - 2 * MARGIN
 PHOTO_W, PHOTO_H = 8.6 * cm, 7.4 * cm
+LOGO_W, LOGO_H = 5.2 * cm, 1.7 * cm
 
 # Inter (OFL) va incrustada: la Helvetica del PDF no tiene griego, cirílico ni «□»
 FONT, FONT_BOLD = 'Inter-Regular', 'Inter-SemiBold'
@@ -394,6 +398,8 @@ def _photo_image(evidencia, s):
             '<b>Atención:</b> el archivo guardado no coincide con su huella: esta no es la foto que se registró.',
             s, 'warning',
         ))
+    if has_too_many_scans(datos.getvalue()):
+        return [aviso('formato no compatible'), *avisos]
     try:
         with PILImage.open(datos, formats=('JPEG', 'PNG', 'WEBP')) as original:
             limite = MAX_JPEG_PIXELS if original.format in ('JPEG', 'MPO') else MAX_OTHER_PIXELS
@@ -508,6 +514,57 @@ def _seccion_manifiesto(inspeccion, s):
         s, 'grey',
     ))
     return flowables
+
+
+def _logo_image(brand):
+    """El logotipo a su tamaño en el acta, o None. Uno roto no puede dejar sin acta."""
+    if not brand.logo:
+        return None
+    datos = io.BytesIO(brand.logo)
+    try:
+        with PILImage.open(datos, formats=('PNG',)) as original:
+            original.load()
+            ancho, alto = original.size
+        datos.seek(0)
+        escala = min(LOGO_W / ancho, LOGO_H / alto)
+        return Image(datos, width=ancho * escala, height=alto * escala, mask='auto', hAlign='LEFT')
+    except Exception:
+        logger.error('El logotipo del cliente %s no se puede leer: el acta sale sin él', brand.user_id)
+        return None
+
+
+def _client_brand(inspeccion):
+    from users.models import ClientBrand
+
+    return ClientBrand.objects.filter(user=inspeccion.propiedad.owner_id).first()
+
+
+def _brand_section(brand, s):
+    """Franja con el logotipo y el nombre de quien encargó la inspección. Sin marca, nada."""
+    if brand is None:
+        return []
+    logo = _logo_image(brand)
+    if not logo and not brand.display_name:
+        return []
+    # El rótulo va siempre: un logotipo solo parecería el de quien emite o firma el acta
+    rotulo = _p('Inspección encargada por', s, 'grey')
+    if brand.display_name:
+        texto = [rotulo, _p(f'<b>{_corto_para_acta(brand.display_name)}</b>', s, 'value')]
+    else:
+        texto = [rotulo, Spacer(1, 4), logo]
+    if logo and brand.display_name:
+        ancho_logo = logo.drawWidth + 0.45 * cm
+        tabla = Table([[logo, texto]], colWidths=[ancho_logo, CONTENT_W - ancho_logo])
+    else:
+        tabla = Table([[texto]], colWidths=[CONTENT_W])
+    tabla.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 9),
+        ('LINEBELOW', (0, 0), (-1, -1), 0.5, LINE),
+    ]))
+    return [tabla, Spacer(1, 0.45 * cm)]
 
 
 def _summary_section(inspeccion, s, num_fotos):
@@ -660,7 +717,9 @@ def build_story(inspeccion, s):
     # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella
     tarjetas = [f for ev in evidencias for f in _photo_card(ev, numeros[ev.pk], s)]
 
+    marca = _brand_section(_client_brand(inspeccion), s)
     story = [
+        *marca,
         *_summary_section(inspeccion, s, len(evidencias)),
         *_damages_section(inspeccion, s, numeros),
         *_verify_section(inspeccion, s),
@@ -689,6 +748,11 @@ def build_story(inspeccion, s):
         *_seccion_manifiesto(inspeccion, s),
         *_signature_section(s),
     ]
+    if marca:
+        story.append(_p(
+            'El nombre y el logotipo de quien encargó la inspección los aporta esa empresa. '
+            'La firma y los sellos de tiempo los gestiona CheckIt.', s, 'grey',
+        ))
     if s['missing']:
         story.append(_p(
             f'El signo {MISSING} sustituye a caracteres que este PDF no puede mostrar. CheckIt '
