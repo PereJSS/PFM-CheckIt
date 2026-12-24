@@ -64,7 +64,7 @@ class ActaChecklistTest(_ConChecklist, TestCase):
         self.assertIn('3 puntos: 0 OK, 1 con daño, 1 no aplica, 1 sin marcar', texto)
         # Sin completar aún no hay manifiesto: se dirá al congelarlo
         self.assertIn('se sella con el manifiesto al completar la inspección', texto)
-        for fragmento in ('Cocina', 'Baño', 'Encimera', 'Vista general', 'Grifo', 'Daño', 'No aplica', 'Sin marcar', '#2'):
+        for fragmento in ('Cocina', 'Baño', 'Encimera', 'Vista general', 'Grifo', 'Daño', 'No aplica', 'Sin marcar', 'n.º 2'):
             self.assertIn(fragmento, texto)
         # La nota es texto del operario: el marcado no se interpreta
         self.assertIn('Quemadura <b>grande</b> & fea', texto)
@@ -110,11 +110,12 @@ class ActaChecklistTest(_ConChecklist, TestCase):
         self.assertNotIn('sellado en la última hoja', texto)
 
     def test_la_nota_no_inyecta_marcado_en_el_paragraph(self):
-        from reportlab.platypus import Table
+        from reportlab.platypus import KeepTogether, Table
         from .services.pdf_generator import _seccion_checklist, _styles
         self._crear_checklist(self.insp, self.admin)
         _marcar(self.insp, 'Encimera', 'DANO', nota='<font color="red">x</font>')
-        tablas = [f for f in _seccion_checklist(self.insp, _styles(), {}) if isinstance(f, Table)]
+        grupos = [f for f in _seccion_checklist(self.insp, _styles(), {}) if isinstance(f, KeepTogether)]
+        tablas = [f for g in grupos for f in g._content if isinstance(f, Table)]
         celdas = [c for t in tablas for fila in t._cellvalues for c in fila]
         self.assertTrue(any('&lt;font' in getattr(c, 'text', '') for c in celdas))
 

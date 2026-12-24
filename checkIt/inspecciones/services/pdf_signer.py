@@ -1,5 +1,5 @@
 # Firmar un PDF con una firma digital X.509 (PAdES, CMS) usando pyHanko
-# garantiza la inmutabilidad legal del documento firmado.
+# permite comprobar que el documento no ha cambiado desde que se firmó.
 
 import logging
 import os
@@ -86,7 +86,7 @@ def _firmar(input_path, output_path, signer, timestamper):
         pdf_signer_obj = signers.PdfSigner(
             signature_meta=signers.PdfSignatureMetadata(
                 field_name='Firma_Pericial_CheckIt',
-                reason='Informe pericial de reclamación — CheckIt',
+                reason='Acta de inspección — CheckIt',
                 location='España',
                 # PAdES: con sello de tiempo queda en nivel B-T; sin él, B-B
                 subfilter=sign_fields.SigSeedSubFilter.PADES,
