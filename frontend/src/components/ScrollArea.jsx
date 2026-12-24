@@ -6,7 +6,7 @@ export default function ScrollArea({ as: Tag = "div", label, className = "", chi
       role="region"
       aria-label={label}
       tabIndex={0}
-      className={`overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${className}`}
+      className={`overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 ${className}`}
     >
       {children}
     </Tag>

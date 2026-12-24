@@ -122,7 +122,7 @@ export default function ApiKeysSection() {
 
   return (
     <section aria-labelledby="titulo-api-keys" className="mb-12">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2
             id="titulo-api-keys"
@@ -224,40 +224,40 @@ export default function ApiKeysSection() {
           )
         ) : (
           <ScrollArea label="Tabla de claves de API">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className={TH}>Nombre</th>
-                  <th className={TH}>Prefijo</th>
-                  <th className={TH}>Creada</th>
-                  <th className={TH}>Último uso</th>
-                  <th className={TH}>Estado</th>
-                  <th className={`${TH} w-28`}>Acciones</th>
+            <table role="table" className="card-table min-w-full text-sm">
+              <thead role="rowgroup">
+                <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                  <th role="columnheader" className={TH}>Nombre</th>
+                  <th role="columnheader" className={TH}>Prefijo</th>
+                  <th role="columnheader" className={TH}>Creada</th>
+                  <th role="columnheader" className={TH}>Último uso</th>
+                  <th role="columnheader" className={TH}>Estado</th>
+                  <th role="columnheader" className={`${TH} w-28`}>Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody role="rowgroup" className="divide-y divide-slate-100">
                 {claves.map((k) => (
-                  <tr key={k.id} className="hover:bg-slate-50 transition">
-                    <td className={`${TD} font-medium text-slate-800`}>
+                  <tr role="row" key={k.id} className="hover:bg-slate-50 transition">
+                    <td role="cell" className={`${TD} font-medium text-slate-800`}>
                       {k.nombre}
                     </td>
-                    <td className={`${TD} font-mono text-xs text-slate-500`}>
+                    <td role="cell" data-label="Prefijo" className={`${TD} font-mono text-xs text-slate-500`}>
                       ck_{k.prefijo}_…
                     </td>
-                    <td className={`${TD} text-slate-500`}>
+                    <td role="cell" data-label="Creada" className={`${TD} text-slate-500`}>
                       {formatFecha(k.creada)}
                     </td>
-                    <td className={`${TD} text-slate-500`}>
+                    <td role="cell" data-label="Último uso" className={`${TD} text-slate-500`}>
                       {k.ultimo_uso ? formatFecha(k.ultimo_uso) : "Nunca"}
                     </td>
-                    <td className={TD}>
+                    <td role="cell" data-label="Estado" className={TD}>
                       <span
                         className={`${BADGE} ${k.revocada ? COLOR.rojo : COLOR.verde}`}
                       >
                         {k.revocada ? "Revocada" : "Activa"}
                       </span>
                     </td>
-                    <td className={TD}>
+                    <td role="cell" data-label="Acciones" className={TD}>
                       {k.revocada ? (
                         <button
                           type="button"

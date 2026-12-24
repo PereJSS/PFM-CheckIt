@@ -154,28 +154,28 @@ export default function EntregasWebhook({ destinos }) {
           )
         ) : (
           <ScrollArea label="Tabla de entregas">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className={TH}>Evento</th>
-                  <th className={TH}>Destino</th>
-                  <th className={TH}>Estado</th>
-                  <th className={TH}>Intentos</th>
-                  <th className={TH}>HTTP</th>
-                  <th className={TH}>Creada</th>
-                  <th className={TH}>Error</th>
-                  <th className={TH}>Acciones</th>
+            <table role="table" className="card-table min-w-full text-sm">
+              <thead role="rowgroup">
+                <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                  <th role="columnheader" className={TH}>Evento</th>
+                  <th role="columnheader" className={TH}>Destino</th>
+                  <th role="columnheader" className={TH}>Estado</th>
+                  <th role="columnheader" className={TH}>Intentos</th>
+                  <th role="columnheader" className={TH}>HTTP</th>
+                  <th role="columnheader" className={TH}>Creada</th>
+                  <th role="columnheader" className={TH}>Error</th>
+                  <th role="columnheader" className={TH}>Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody role="rowgroup" className="divide-y divide-slate-100">
                 {entregas.map((e) => {
                   const badge = ESTADO_ENTREGA[e.estado] ?? {
                     label: e.estado,
                     cls: COLOR.gris,
                   };
                   return (
-                    <tr key={e.id} className="hover:bg-slate-50 transition">
-                      <td className={TD}>
+                    <tr role="row" key={e.id} className="hover:bg-slate-50 transition">
+                      <td role="cell" className={TD}>
                         <div className="font-mono text-xs text-slate-800">
                           {e.evento}
                         </div>
@@ -183,29 +183,29 @@ export default function EntregasWebhook({ destinos }) {
                           {e.inspeccion ? `Inspección #${e.inspeccion}` : <EmptyValue label="Sin inspección" />}
                         </div>
                       </td>
-                      <td
+                      <td role="cell" data-label="Destino"
                         className={`${TD} font-mono text-xs text-slate-500 break-all`}
                       >
                         {e.destino_url}
                       </td>
-                      <td className={TD}>
+                      <td role="cell" data-label="Estado" className={TD}>
                         <span className={`${BADGE} ${badge.cls}`}>
                           {badge.label}
                         </span>
                       </td>
-                      <td className={`${TD} text-slate-500`}>{e.intentos}</td>
-                      <td className={`${TD} font-mono text-xs text-slate-500`}>
+                      <td role="cell" data-label="Intentos" className={`${TD} text-slate-500`}>{e.intentos}</td>
+                      <td role="cell" data-label="HTTP" className={`${TD} font-mono text-xs text-slate-500`}>
                         {e.ultimo_codigo ?? <EmptyValue />}
                       </td>
-                      <td className={`${TD} text-slate-500 whitespace-nowrap`}>
+                      <td role="cell" data-label="Creada" className={`${TD} text-slate-500 whitespace-nowrap`}>
                         {formatFecha(e.creada)}
                       </td>
-                      <td
+                      <td role="cell" data-label="Error"
                         className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                       >
                         {e.error || <span className="text-slate-500"><EmptyValue label="Sin error" /></span>}
                       </td>
-                      <td className={TD}>
+                      <td role="cell" data-label="Acciones" className={TD}>
                         {reintentable(e, instante) && (
                           <button
                             type="button"

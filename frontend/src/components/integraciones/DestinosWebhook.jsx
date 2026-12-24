@@ -175,7 +175,7 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
 
   return (
     <div className="mb-8">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-semibold text-slate-800">Destinos</h3>
         <button
           ref={botonNuevoRef}
@@ -299,21 +299,21 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
           )
         ) : (
           <ScrollArea label="Tabla de destinos">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className={TH}>Destino</th>
-                  <th className={TH}>Eventos</th>
-                  <th className={TH}>Secreto</th>
-                  <th className={TH}>Creado</th>
-                  <th className={TH}>Estado</th>
-                  <th className={`${TH} w-56`}>Acciones</th>
+            <table role="table" className="card-table min-w-full text-sm">
+              <thead role="rowgroup">
+                <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                  <th role="columnheader" className={TH}>Destino</th>
+                  <th role="columnheader" className={TH}>Eventos</th>
+                  <th role="columnheader" className={TH}>Secreto</th>
+                  <th role="columnheader" className={TH}>Creado</th>
+                  <th role="columnheader" className={TH}>Estado</th>
+                  <th role="columnheader" className={`${TH} w-56`}>Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody role="rowgroup" className="divide-y divide-slate-100">
                 {destinos.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50 transition">
-                    <td className={TD}>
+                  <tr role="row" key={d.id} className="hover:bg-slate-50 transition">
+                    <td role="cell" className={TD}>
                       <div className="font-medium text-slate-800">
                         {d.nombre || "Sin nombre"}
                       </div>
@@ -321,24 +321,24 @@ export default function DestinosWebhook({ destinos, cargando, error, recargar })
                         {d.url}
                       </div>
                     </td>
-                    <td className={`${TD} text-xs text-slate-500`}>
+                    <td role="cell" data-label="Eventos" className={`${TD} text-xs text-slate-500`}>
                       {(d.eventos ?? []).map(etiquetaEvento).join(", ")}
                     </td>
                     {/* Texto opaco que identifica el secreto (p. ej. "whsec_…9f3a"). */}
-                    <td className={`${TD} font-mono text-xs text-slate-500`}>
+                    <td role="cell" data-label="Secreto" className={`${TD} font-mono text-xs text-slate-500`}>
                       {d.secreto_prefijo || <EmptyValue />}
                     </td>
-                    <td className={`${TD} text-slate-500 whitespace-nowrap`}>
+                    <td role="cell" data-label="Creado" className={`${TD} text-slate-500 whitespace-nowrap`}>
                       {formatFecha(d.creado)}
                     </td>
-                    <td className={TD}>
+                    <td role="cell" data-label="Estado" className={TD}>
                       <span
                         className={`${BADGE} ${d.activo ? COLOR.verde : COLOR.gris}`}
                       >
                         {d.activo ? "Activo" : "Pausado"}
                       </span>
                     </td>
-                    <td className={TD}>
+                    <td role="cell" data-label="Acciones" className={TD}>
                       <div className="flex flex-wrap gap-3">
                         <button
                           type="button"

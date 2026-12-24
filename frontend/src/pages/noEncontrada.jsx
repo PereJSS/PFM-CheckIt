@@ -3,7 +3,7 @@ import { useTituloPagina } from "../hooks/useTituloPagina";
 import { getAccessToken } from "../services/authStorage";
 
 const CLASE_ENLACE =
-  "inline-flex items-center justify-center min-h-11 px-4 rounded-lg font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
+  "inline-flex items-center justify-center min-h-11 px-4 rounded-lg font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600";
 
 // Dirección desconocida. En la web, Vercel la sirve además con un 404 de verdad (404.html)
 export default function NoEncontrada() {
@@ -19,7 +19,7 @@ export default function NoEncontrada() {
       </p>
       <div className="flex flex-wrap justify-center gap-3">
         {/* «/» lleva a cada rol a su pantalla */}
-        <Link to={conSesion ? "/" : "/login"} className={`${CLASE_ENLACE} bg-blue-600 text-white hover:bg-blue-700`}>
+        <Link to={conSesion ? "/" : "/login"} className={`${CLASE_ENLACE} bg-brand-700 text-white hover:bg-brand-800`}>
           {conSesion ? "Volver a CheckIt" : "Iniciar sesión"}
         </Link>
         <Link to="/verificar" className={`${CLASE_ENLACE} border border-slate-500 text-slate-800 hover:bg-slate-100`}>

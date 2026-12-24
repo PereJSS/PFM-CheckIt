@@ -166,7 +166,7 @@ function ProtectedRoute({ children, allowedRoles, cargarPantalla }) {
           ref={botonReintentar}
           type="button"
           onClick={reintentar}
-          className="min-h-11 px-4 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+          className="min-h-11 px-4 rounded-lg bg-brand-700 text-white font-semibold hover:bg-brand-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
         >
           Reintentar
         </button>

@@ -62,7 +62,7 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+    <main className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
         {/* Logo / marca */}
         <div className="text-center mb-10">
@@ -111,7 +111,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={loading}
-              className="mt-2 w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:bg-blue-800 disabled:opacity-50 transition"
+              className="mt-2 w-full py-2.5 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 active:bg-brand-900 disabled:opacity-50 transition"
             >
               {loading ? "Entrando..." : "Entrar"}
             </button>
@@ -119,6 +119,6 @@ export default function Login() {
         </div>
 
       </div>
-    </div>
+    </main>
   );
 }

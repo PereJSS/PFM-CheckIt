@@ -112,7 +112,7 @@ const TEXTO_SELLO = {
 };
 
 const CLASE_ACCION =
-  "inline-flex items-center min-h-11 px-2 -ml-2 mr-3 text-sm font-semibold text-blue-700 underline hover:text-blue-800";
+  "inline-flex items-center min-h-11 px-2 -ml-2 mr-3 text-sm font-semibold text-brand-700 underline hover:text-brand-800";
 
 // Solo con un sello que coincide: así la huella del comando es un hash ya comprobado.
 function FirmaConOpenssl({ sello, huella, archivo }) {
@@ -461,7 +461,7 @@ export default function Verificar() {
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent transition aria-invalid:border-red-600"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-brand-600 focus:border-transparent transition aria-invalid:border-red-600"
               />
               {errores.clave && <ErrorCampo id="verificar-clave-error">{errores.clave}</ErrorCampo>}
             </div>
@@ -470,7 +470,7 @@ export default function Verificar() {
             <button
               type="submit"
               aria-disabled={ocupada}
-              className="mt-2 w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 active:bg-blue-800 aria-disabled:opacity-50 transition"
+              className="mt-2 w-full py-2.5 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 active:bg-brand-900 aria-disabled:opacity-50 transition"
             >
               {ocupada ? "Comprobando..." : "Comprobar"}
             </button>

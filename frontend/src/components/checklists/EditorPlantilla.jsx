@@ -40,7 +40,7 @@ const mensajesDeError = (data) => {
   return mensajes.length ? mensajes : ["No se pudo guardar la plantilla."];
 };
 
-const FOCO = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1";
+const FOCO = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-1";
 const BOTON_MINI =
   `min-w-9 min-h-9 px-2 rounded border border-slate-400 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-30 ${FOCO}`;
 
@@ -233,7 +233,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
                 enfocar.current = nuevo.clave;
                 cambiarEstancia(i, (est) => ({ puntos: [...est.puntos, nuevo] }));
               }}
-              className={`self-start min-h-9 px-2 rounded text-sm font-semibold text-blue-700 hover:bg-blue-50 ${FOCO}`}>
+              className={`self-start min-h-9 px-2 rounded text-sm font-semibold text-brand-700 hover:bg-brand-50 ${FOCO}`}>
               + Punto
             </button>
           </fieldset>
@@ -246,7 +246,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
           enfocar.current = nueva.clave;
           setEstancias((l) => [...l, nueva]);
         }}
-        className={`self-start min-h-9 px-2 rounded text-sm font-semibold text-blue-700 hover:bg-blue-50 ${FOCO}`}>
+        className={`self-start min-h-9 px-2 rounded text-sm font-semibold text-brand-700 hover:bg-brand-50 ${FOCO}`}>
         Añadir estancia
       </button>
 
@@ -271,7 +271,7 @@ export default function EditorPlantilla({ plantilla, onGuardada, onCancelar, onR
 
       <div className="flex gap-3">
         <button type="submit" disabled={guardando}
-          className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+          className="px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50">
           {guardando ? "Guardando…" : "Guardar plantilla"}
         </button>
         <button type="button" onClick={onCancelar} className="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">

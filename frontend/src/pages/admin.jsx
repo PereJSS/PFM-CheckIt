@@ -539,9 +539,10 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Navbar */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-xl font-bold tracking-tight text-slate-900">
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <img src="/favicon.svg" alt="" className="size-7" />
+          <span className="text-lg font-bold tracking-tight text-slate-900">
             CheckIt
           </span>
           <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
@@ -550,13 +551,13 @@ export default function AdminPage() {
         </div>
         <button
           onClick={handleLogout}
-          className="text-sm text-slate-500 hover:text-slate-800 transition font-medium"
+          className="min-h-11 px-2 rounded text-sm text-slate-600 hover:text-slate-900 transition font-medium"
         >
           Cerrar sesión
         </button>
       </header>
 
-      <main className="max-w-6xl mx-auto px-6 py-10">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-8">
         {/* Pestañas (patrón WAI-ARIA): solo la activa está en el orden del Tab; las
             flechas, Inicio y Fin mueven el foco y la activan a la vez */}
         <div
@@ -566,7 +567,7 @@ export default function AdminPage() {
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setIndiceFoco(null);
           }}
-          className="flex flex-wrap gap-1 mb-8 border-b border-slate-200"
+          className="-mx-4 px-4 sm:mx-0 sm:px-0 flex gap-1 mb-6 sm:mb-8 overflow-x-auto border-b border-slate-200"
         >
           {PESTANAS.map((t, i) => (
             <button
@@ -585,9 +586,9 @@ export default function AdminPage() {
                 setIndiceFoco(null);
               }}
               onKeyDown={(e) => teclaEnPestana(e, i)}
-              className={`px-4 py-2 text-sm font-medium transition border-b-2 -mb-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+              className={`shrink-0 min-h-11 px-3 sm:px-4 text-sm font-medium transition border-b-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 ${
                 tab === t.id
-                  ? "border-blue-600 text-blue-600 forced-colors:border-[Highlight]"
+                  ? "border-brand-700 text-brand-700 forced-colors:border-[Highlight]"
                   : "border-transparent text-slate-500 hover:text-slate-800 forced-colors:border-[Canvas]"
               }`}
             >
@@ -604,13 +605,13 @@ export default function AdminPage() {
           aria-labelledby={`tab-${tab}`}
           // Alcanzable con Tab aunque el módulo cargue o no tenga nada enfocable
           tabIndex={0}
-          className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600"
+          className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600"
         >
 
         {/* ── TAB: Inspecciones ────────────────────────────────────────────── */}
         {tab === "inspecciones" && (
           <>
-            <div className="mb-8 flex items-center justify-between">
+            <div className="mb-6 sm:mb-8 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-semibold text-slate-900">
                   Inspecciones
@@ -625,7 +626,7 @@ export default function AdminPage() {
                   setFormError(null);
                   setForm(FORM_EMPTY);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition"
+                className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition"
               >
                 {showForm ? "Cancelar" : "+ Nueva inspección"}
               </button>
@@ -652,7 +653,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, propiedad: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-600"
                     >
                       <option value="">Selecciona una propiedad…</option>
                       {propiedades.map((p) => (
@@ -674,7 +675,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, operario: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-600"
                     >
                       <option value="">Selecciona un operario…</option>
                       {operarios.map((o) => (
@@ -692,7 +693,7 @@ export default function AdminPage() {
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
+                    className="px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
                   >
                     {saving ? "Asignando…" : "Crear inspección"}
                   </button>
@@ -713,32 +714,35 @@ export default function AdminPage() {
               </p>
             )}
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+            <div
+              className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm"
+              hidden={inspections.length === 0 && Boolean(error)}
+            >
               <ScrollArea label="Tabla de inspecciones">
-              <table className="min-w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50">
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-16">
+              <table role="table" className="card-table min-w-full text-sm">
+                <thead role="rowgroup">
+                  <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-16">
                       ID
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Propiedad
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Operario
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Fecha
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Estado
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                       Informe
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody role="rowgroup" className="divide-y divide-slate-100">
                   {inspections.map((insp) => {
                     // Si llega un estado no contemplado, se usa badge genérico.
                     const badge = ESTADO[insp.estado] ?? {
@@ -747,24 +751,25 @@ export default function AdminPage() {
                     };
                     return (
                       <tr
+                        role="row"
                         key={insp.id}
                         className="hover:bg-slate-50 transition"
                       >
-                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
+                        <td role="cell" data-label="ID" className="px-5 py-3.5 font-mono text-xs text-slate-600">
                           #{insp.id}
                         </td>
-                        <td className="px-5 py-3.5 font-medium text-slate-800">
+                        <td role="cell" className="px-5 py-3.5 font-medium text-slate-800">
                           {insp.propiedad_nombre}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600">
+                        <td role="cell" data-label="Operario" className="px-5 py-3.5 text-slate-600">
                           {insp.operario_nombre ?? <EmptyValue />}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600">
+                        <td role="cell" data-label="Fecha" className="px-5 py-3.5 text-slate-600">
                           {new Date(insp.fecha_creacion).toLocaleDateString(
                             "es-ES",
                           )}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td role="cell" data-label="Estado" className="px-5 py-3.5">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ring-1 ${badge.cls}`}
                           >
@@ -778,14 +783,14 @@ export default function AdminPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td role="cell" data-label="Informe" className="px-5 py-3.5">
                           {insp.estado === "COMPLETADA" ? (
                             <div className="flex flex-wrap gap-2">
                               <button
                                 onClick={() => handleDownload(insp.id, "pdf")}
                                 disabled={downloading !== null}
                                 aria-label={`${downloading === `pdf-${insp.id}` ? "Generando… PDF" : "Descargar PDF"} de la inspección ${insp.id}`}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
+                                className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-lg bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
                               >
                                 {downloading === `pdf-${insp.id}`
                                   ? "Generando…"
@@ -796,7 +801,7 @@ export default function AdminPage() {
                                 disabled={downloading !== null}
                                 aria-label={`${downloading === `paquete-${insp.id}` ? "Preparando… paquete" : "Paquete"} probatorio de la inspección ${insp.id}`}
                                 aria-describedby="paquete-ayuda"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-700 text-xs font-semibold ring-1 ring-blue-200 hover:bg-blue-50 disabled:opacity-50 transition"
+                                className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-lg bg-white text-brand-700 text-xs font-semibold ring-1 ring-brand-200 hover:bg-brand-50 disabled:opacity-50 transition"
                               >
                                 {downloading === `paquete-${insp.id}`
                                   ? "Preparando…"
@@ -813,7 +818,7 @@ export default function AdminPage() {
                                   type="button"
                                   aria-label={`Aplicar checklist a la inspección ${insp.id}`}
                                   onClick={() => handleAplicarChecklist(insp.id)}
-                                  className="min-h-8 px-2 rounded text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600"
+                                  className="min-h-8 px-2 rounded text-xs font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600"
                                 >
                                   Aplicar checklist
                                 </button>
@@ -844,7 +849,7 @@ export default function AdminPage() {
         {/* ── TAB: Propiedades ─────────────────────────────────────────────── */}
         {tab === "propiedades" && (
           <>
-            <div className="mb-8 flex items-center justify-between">
+            <div className="mb-6 sm:mb-8 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-semibold text-slate-900">
                   Propiedades
@@ -855,7 +860,7 @@ export default function AdminPage() {
               </div>
               <button
                 onClick={openNewProp}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition"
+                className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition"
               >
                 + Nueva propiedad
               </button>
@@ -931,7 +936,7 @@ export default function AdminPage() {
                   <button
                     type="submit"
                     disabled={propSaving}
-                    className="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
+                    className="px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
                   >
                     {propSaving
                       ? "Guardando…"
@@ -959,30 +964,30 @@ export default function AdminPage() {
                 </p>
               ) : (
                 <ScrollArea label="Tabla de propiedades">
-                <table className="min-w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <table role="table" className="card-table min-w-full text-sm">
+                  <thead role="rowgroup">
+                    <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Nombre
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Dirección
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Descripción
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         ID externo
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-28">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-28">
                         Acciones
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody role="rowgroup" className="divide-y divide-slate-100">
                     {propiedades.map((p) => (
-                      <tr key={p.id} className="hover:bg-slate-50 transition">
-                        <td className="px-5 py-3.5 font-medium text-slate-800">
+                      <tr role="row" key={p.id} className="hover:bg-slate-50 transition">
+                        <td role="cell" className="px-5 py-3.5 font-medium text-slate-800">
                           {p.nombre}
                           <span className="block text-xs font-normal text-slate-600">
                             {p.plantilla_efectiva
@@ -990,28 +995,28 @@ export default function AdminPage() {
                               : "Sin checklist"}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600">
+                        <td role="cell" data-label="Dirección" className="px-5 py-3.5 text-slate-600">
                           {p.direccion}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600 italic">
+                        <td role="cell" data-label="Descripción" className="px-5 py-3.5 text-slate-600 italic">
                           {p.descripcion || <EmptyValue />}
                         </td>
-                        <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
+                        <td role="cell" data-label="ID externo" className="px-5 py-3.5 font-mono text-xs text-slate-600">
                           {p.external_id || <EmptyValue />}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td role="cell" data-label="Acciones" className="px-5 py-3.5">
                           <div className="flex gap-2">
                             <button
                               onClick={() => openEditProp(p)}
                               aria-label={`Editar propiedad ${p.nombre}`}
-                              className="text-xs text-blue-600 hover:underline font-medium"
+                              className="min-h-9 pr-2 text-sm text-brand-700 hover:underline font-medium"
                             >
                               Editar
                             </button>
                             <button
                               onClick={() => handleDeleteProp(p.id)}
                               aria-label={`Eliminar propiedad ${p.nombre}`}
-                              className="text-xs text-red-700 hover:underline font-medium"
+                              className="min-h-9 pr-2 text-sm text-red-700 hover:underline font-medium"
                             >
                               Eliminar
                             </button>
@@ -1030,7 +1035,7 @@ export default function AdminPage() {
         {/* ── TAB: Operarios ───────────────────────────────────────────────── */}
         {tab === "operarios" && (
           <>
-            <div className="mb-8 flex items-center justify-between">
+            <div className="mb-6 sm:mb-8 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-semibold text-slate-900">
                   Operarios
@@ -1045,7 +1050,7 @@ export default function AdminPage() {
                   limpiarOpErrors();
                   setOpForm(OP_EMPTY);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition"
+                className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition"
               >
                 {showOpForm ? "Cancelar" : "+ Nuevo operario"}
               </button>
@@ -1095,7 +1100,7 @@ export default function AdminPage() {
                   <button
                     type="submit"
                     disabled={opSaving}
-                    className="px-5 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition"
+                    className="px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
                   >
                     {opSaving ? "Creando…" : "Crear operario"}
                   </button>
@@ -1119,40 +1124,40 @@ export default function AdminPage() {
                 </p>
               ) : (
                 <ScrollArea label="Tabla de operarios">
-                <table className="min-w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <table role="table" className="card-table min-w-full text-sm">
+                  <thead role="rowgroup">
+                    <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Nombre
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Usuario
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide">
                         Correo
                       </th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-24">
+                      <th role="columnheader" className="px-5 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wide w-24">
                         Acciones
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody role="rowgroup" className="divide-y divide-slate-100">
                     {operarios.map((o) => (
-                      <tr key={o.id} className="hover:bg-slate-50 transition">
-                        <td className="px-5 py-3.5 font-medium text-slate-800">
+                      <tr role="row" key={o.id} className="hover:bg-slate-50 transition">
+                        <td role="cell" className="px-5 py-3.5 font-medium text-slate-800">
                           {o.nombre}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600 font-mono text-xs">
+                        <td role="cell" data-label="Usuario" className="px-5 py-3.5 text-slate-600 font-mono text-xs">
                           {o.username}
                         </td>
-                        <td className="px-5 py-3.5 text-slate-600">
+                        <td role="cell" data-label="Correo" className="px-5 py-3.5 text-slate-600">
                           {o.email || <EmptyValue />}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td role="cell" data-label="Acciones" className="px-5 py-3.5">
                           <button
                             onClick={() => handleDeleteOp(o.id)}
                             aria-label={`Dar de baja a ${o.nombre}`}
-                            className="text-xs text-red-700 hover:underline font-medium"
+                            className="min-h-9 pr-2 text-sm text-red-700 hover:underline font-medium"
                           >
                             Dar de baja
                           </button>
