@@ -160,7 +160,7 @@ describe("AdminPage: título de la pestaña", () => {
 
 describe("AdminPage: pestañas del panel (patrón ARIA)", () => {
   const pestana = (nombre) => screen.getByRole("tab", { name: nombre });
-  const nombres = ["Inspecciones", "Propiedades", "Operarios", "Checklists", "Integraciones"];
+  const nombres = ["Inspecciones", "Propiedades", "Operarios", "Checklists", "Marca", "Integraciones"];
 
   it("la barra es una lista de pestañas con nombre y solo la activa está seleccionada y en el orden del Tab", async () => {
     render(<AdminPage />);

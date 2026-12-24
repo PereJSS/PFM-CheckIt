@@ -184,6 +184,7 @@ El proyecto usa python-decouple. Variables disponibles:
 | `VERIFICACION_THROTTLE_RATE` | No | Límite del verificador público por IP (por defecto `30/min`) |
 | `PAQUETE_THROTTLE_RATE` | No        | Límite de descargas del paquete probatorio por usuario (por defecto `10/hour`) |
 | `EVIDENCIAS_THROTTLE_RATE` | No     | Límite de subida de fotos por usuario (por defecto `60/min`); el móvil reintenta solo |
+| `BRAND_THROTTLE_RATE` | No          | Límite de peticiones a la marca del cliente por usuario (por defecto `30/min`) |
 | `EVIDENCIAS_MAX_POR_INSPECCION` | No | Máximo de fotos por inspección (por defecto `300`); después, la subida responde `409` |
 | `AUTH_LOGIN_THROTTLE_RATE` | No     | Límite de login por IP (por defecto `10/min`) |
 | `AUTH_USUARIO_THROTTLE_RATE` | No   | Límite de login por username, independiente de la IP (por defecto `5/min`) |
@@ -306,6 +307,10 @@ Base URL: /api/v1
 | GET    | /usuarios/operarios/      | Lista operarios  | JWT (admin) |
 | POST   | /usuarios/operarios/      | Crea operario    | JWT (admin) |
 | DELETE | /usuarios/operarios/{id}/ | Elimina operario | JWT (admin) |
+| GET    | /brand/                   | Nombre y logotipo del cliente en sus actas | JWT (admin) |
+| PATCH  | /brand/                   | Cambia el nombre (`display_name`; vacío, lo quita) | JWT (admin) |
+| PUT    | /brand/logo/              | Sube el logotipo (`logo`: PNG o JPG, hasta 2 MB) | JWT (admin) |
+| DELETE | /brand/logo/              | Quita el logotipo | JWT (admin) |
 
 ### Propiedades
 

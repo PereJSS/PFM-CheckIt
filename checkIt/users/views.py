@@ -1,6 +1,9 @@
+import base64
+
 from django.contrib.auth import get_user, login as django_login, logout as django_logout
+from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.parsers import JSONParser
+from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -13,10 +16,12 @@ from typing import cast
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers
+from .branding import InvalidLogo, process_logo
+from .permissions import IsAdmin
 from .throttles import LoginUsuarioThrottle
-from .models import User
+from .models import ClientBrand, User
 from .serializers import (
-    AdminRegisterSerializer, LoginSerializer, OperarioCreateSerializer, RefrescoUsuarioActivoSerializer,
+    AdminRegisterSerializer, BrandNameSerializer, LogoUploadSerializer, LoginSerializer, OperarioCreateSerializer, RefrescoUsuarioActivoSerializer,
     ValidarInvitacionSerializer,
 )
 
@@ -231,4 +236,67 @@ class OperarioDetailView(APIView):
         # Inactivo no inicia sesión, sus tokens dejan de valer y no puede refrescarlos
         user.is_active = False
         user.save(update_fields=['is_active'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+_BRAND = inline_serializer('Brand', {
+    'display_name': serializers.CharField(allow_blank=True),
+    'logo': serializers.CharField(allow_null=True, help_text='PNG como `data:image/png;base64,…`, o null'),
+})
+
+
+def _brand_data(user):
+    brand = ClientBrand.objects.filter(user=user).first()
+    logo = brand and brand.logo
+    return {
+        'display_name': brand.display_name if brand else '',
+        'logo': 'data:image/png;base64,' + base64.b64encode(logo).decode('ascii') if logo else None,
+    }
+
+
+class _BrandBase(APIView):
+    """Siempre sobre la marca de quien pregunta: no hay id que probar."""
+    permission_classes = [IsAuthenticated, IsAdmin]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'brand'
+
+
+class BrandView(_BrandBase):
+    """Nombre y logotipo del cliente que salen en las actas que se generen desde ahora."""
+    parser_classes = [JSONParser]
+
+    @extend_schema(responses={200: _BRAND, 429: _429}, parameters=[_RETRY_AFTER])
+    def get(self, request):
+        return Response(_brand_data(request.user))
+
+    @extend_schema(request=BrandNameSerializer, responses={200: _BRAND, 400: OpenApiResponse(description='Nombre no válido'), 429: _429}, parameters=[_RETRY_AFTER])
+    def patch(self, request):
+        serializer = BrandNameSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        if serializer.validated_data:
+            ClientBrand.objects.update_or_create(user=request.user, defaults=serializer.validated_data)
+        return Response(_brand_data(request.user))
+
+
+class BrandLogoView(_BrandBase):
+    parser_classes = [MultiPartParser]
+
+    @extend_schema(
+        request={'multipart/form-data': LogoUploadSerializer},
+        responses={200: _BRAND, 400: OpenApiResponse(description='No es un PNG o JPG válido de hasta 2 MB'), 429: _429},
+        parameters=[_RETRY_AFTER],
+    )
+    def put(self, request):
+        serializer = LogoUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            logo = process_logo(serializer.validated_data['logo'])
+        except InvalidLogo as exc:
+            return Response({'logo': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        ClientBrand.objects.update_or_create(user=request.user, defaults={'logo': logo})
+        return Response(_brand_data(request.user))
+
+    @extend_schema(request=None, responses={204: None, 429: _429}, parameters=[_RETRY_AFTER])
+    def delete(self, request):
+        ClientBrand.objects.filter(user=request.user).update(logo=None, updated_at=timezone.now())
         return Response(status=status.HTTP_204_NO_CONTENT)
