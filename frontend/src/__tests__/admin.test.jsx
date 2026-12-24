@@ -230,6 +230,35 @@ describe("Admin: nombre accesible de los botones de cada fila", () => {
 });
 
 describe("Admin: tablas en pantallas estrechas y errores", () => {
+  // En el móvil cada fila es una tarjeta con `display: block`, que borra la semántica de tabla:
+  // los `role` la mantienen y `data-label` pone a la vista la columna de cada celda
+  it.each(["Inspecciones", "Propiedades", "Operarios"])(
+    "en %s, cada celda dice su columna y conserva su papel",
+    async (pestana) => {
+      responder({
+        "/inspecciones/": [{ id: 12, estado: "PENDIENTE", fecha_creacion: "2026-12-01T10:00:00Z" }],
+        "/propiedades/": [PROPIEDAD],
+        "/usuarios/operarios/": [OPERARIO],
+      });
+      render(<Admin />);
+      await userEvent.click(screen.getByRole("tab", { name: pestana }));
+      const tabla = await screen.findByRole("table");
+      expect(tabla.getAttribute("role")).toBe("table");
+      const columnas = [...tabla.querySelectorAll("th[role=columnheader]")].map((th) => th.textContent);
+      const celdas = await waitFor(() => {
+        const encontradas = [...tabla.querySelectorAll("tbody[role=rowgroup] > tr[role=row] > td[role=cell]")];
+        expect(encontradas.length).toBeGreaterThan(1);
+        return encontradas;
+      });
+      expect(celdas).toHaveLength(columnas.length);
+      const sinEtiqueta = celdas.filter((td) => !td.dataset.label);
+      expect(sinEtiqueta).toHaveLength(1); // el título de la tarjeta
+      celdas.forEach((td, i) => {
+        if (td.dataset.label) expect(td.dataset.label).toBe(columnas[i]);
+      });
+    },
+  );
+
   it.each([
     ["Inspecciones", "Tabla de inspecciones"],
     ["Propiedades", "Tabla de propiedades"],

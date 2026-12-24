@@ -10,8 +10,8 @@ import EditorPlantilla from "./EditorPlantilla";
 import { MODELOS, TITULO } from "./modelosPlantilla";
 
 const BASE_ACCION =
-  "min-h-9 px-2 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600";
-const ACCION = `${BASE_ACCION} text-blue-700 hover:bg-blue-50`;
+  "min-h-9 px-2 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600";
+const ACCION = `${BASE_ACCION} text-brand-700 hover:bg-brand-50`;
 const BORRAR = `${BASE_ACCION} text-red-700 hover:bg-red-50`;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const totalPuntos = (p) => p.estructura.estancias.reduce((n, e) => n + e.puntos.length, 0);
@@ -173,7 +173,7 @@ export default function PlantillasPanel({ onCambio }) {
           aria-expanded={eligiendoModelo}
           aria-controls="modelos-plantilla"
           onClick={() => setEligiendoModelo((v) => !v)}
-          className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
+          className="px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800"
         >
           Nueva plantilla
         </button>
@@ -195,7 +195,7 @@ export default function PlantillasPanel({ onCambio }) {
                   estructura: copia(m.estructura),
                 });
               }}
-              className="text-left p-4 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50"
+              className="text-left p-4 rounded-lg border border-slate-200 hover:border-brand-600 hover:bg-brand-50"
             >
               <span className="block text-sm font-semibold text-slate-800">{m.nombre}</span>
               <span className="block text-xs text-slate-500 mt-1">{m.descripcion}</span>
@@ -217,7 +217,7 @@ export default function PlantillasPanel({ onCambio }) {
                 <p className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                   <span>{p.nombre}</span>
                   {p.por_defecto && (
-                    <span className="text-xs font-medium text-blue-700 bg-blue-50 rounded px-2 py-0.5">Por defecto</span>
+                    <span className="text-xs font-medium text-brand-700 bg-brand-50 rounded px-2 py-0.5">Por defecto</span>
                   )}
                 </p>
                 <p className="text-xs text-slate-500">

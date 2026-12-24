@@ -5,7 +5,7 @@ import { Component, useEffect, useRef } from "react";
 // No envía nada a Sentry: React pasa el error a onCaughtError de createRoot (main.jsx), que ya
 // lo envía (o, sin Sentry, lo saca en la consola). Sentry.ErrorBoundary lo enviaría dos veces.
 const BOTON =
-  "min-h-11 px-4 rounded-lg font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";
+  "min-h-11 px-4 rounded-lg font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600";
 
 function PantallaDeError({ reintentar }) {
   const titulo = useRef(null);
@@ -26,7 +26,7 @@ function PantallaDeError({ reintentar }) {
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
-        <button type="button" onClick={reintentar} className={`${BOTON} bg-blue-600 text-white hover:bg-blue-700`}>
+        <button type="button" onClick={reintentar} className={`${BOTON} bg-brand-700 text-white hover:bg-brand-800`}>
           Reintentar
         </button>
         <button

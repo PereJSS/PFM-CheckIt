@@ -16,7 +16,7 @@ const FORM_EMPTY = {
 };
 
 const INPUT =
-  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 aria-invalid:border-red-600";
+  "w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-brand-600 aria-invalid:border-red-600";
 const LABEL = "block text-xs font-medium text-slate-600 mb-1";
 
 const leerInvitacion = (hash) =>
@@ -37,7 +37,7 @@ const motivoFallo = (err) => {
 
 function Marco({ children }) {
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-12">
+    <main className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <span className="text-3xl font-bold tracking-tight text-slate-900">
@@ -50,12 +50,12 @@ function Marco({ children }) {
         {children}
         <p className="text-center text-sm text-slate-600 mt-6">
           ¿Ya tienes cuenta?{" "}
-          <Link to="/login" className="text-blue-600 font-medium underline">
+          <Link to="/login" className="text-brand-700 font-medium underline">
             Inicia sesión
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -264,7 +264,7 @@ export default function Register() {
         <button
           type="button"
           onClick={reintentar}
-          className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+          className="w-full py-2.5 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
         >
           Reintentar
         </button>
@@ -274,7 +274,7 @@ export default function Register() {
 
   if (success) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
         <div className="text-center" role="status">
           <div className="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
             <svg
@@ -295,12 +295,12 @@ export default function Register() {
           <Titulo className="">¡Cuenta creada!</Titulo>
           <p className="text-sm text-slate-600 mt-1">
             Te llevamos al inicio de sesión…{" "}
-            <Link to="/login" className="text-blue-600 font-medium underline">
+            <Link to="/login" className="text-brand-700 font-medium underline">
               Ir ahora
             </Link>
           </p>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -360,7 +360,7 @@ export default function Register() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 motion-safe:transition mt-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            className="w-full py-2.5 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 motion-safe:transition mt-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
           >
             {loading ? "Creando cuenta…" : "Crear cuenta"}
           </button>

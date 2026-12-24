@@ -74,3 +74,66 @@ code {
     scroll-behavior: auto !important;
   }
 }
+
+/* Tablas del panel en el móvil y en tablet vertical: cada fila es una tarjeta y cada celda dice su columna.
+   `display: block` quita la semántica de tabla: por eso llevan `role` en el JSX. */
+@media (max-width: 63.99rem) {
+  .card-table,
+  .card-table tbody,
+  .card-table tr {
+    display: block;
+  }
+  .card-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .card-table tr {
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem 1rem;
+  }
+  .card-table td {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: baseline;
+    padding: 0.25rem 0;
+    overflow-wrap: anywhere;
+  }
+  .card-table td::before {
+    content: attr(data-label) / "";
+    font: 400 0.8125rem / 1.5rem var(--font-sans);
+    color: #475569;
+  }
+  /* Sin etiqueta es el título de la tarjeta */
+  .card-table td:not([data-label]) {
+    order: -1;
+    display: block;
+    font-size: 1rem;
+  }
+  .card-table td:not([data-label])::before {
+    content: none;
+  }
+  /* Fila sin acciones: sobra la etiqueta */
+  .card-table td:empty {
+    display: none;
+  }
+  .card-table td > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+/* En tablet, tarjetas a dos columnas */
+@media (min-width: 40rem) and (max-width: 63.99rem) {
+  .card-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* El detalle de un evento o «No hay…» ocupan todo el ancho */
+  .card-table tr:has(> td[colspan]) {
+    grid-column: 1 / -1;
+  }
+}

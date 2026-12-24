@@ -286,20 +286,20 @@ export default function EventosSection() {
           )
         ) : (
           <ScrollArea label="Tabla de eventos recibidos">
-            <table className="min-w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className={TH}>Tipo</th>
-                  <th className={TH}>Proveedor</th>
-                  <th className={TH}>Event ID</th>
-                  <th className={TH}>Estado</th>
-                  <th className={TH}>Recibido</th>
-                  <th className={TH}>Inspección</th>
-                  <th className={TH}>Error</th>
-                  <th className={TH}>Acciones</th>
+            <table role="table" className="card-table min-w-full text-sm">
+              <thead role="rowgroup">
+                <tr role="row" className="border-b border-slate-200 bg-slate-50">
+                  <th role="columnheader" className={TH}>Tipo</th>
+                  <th role="columnheader" className={TH}>Proveedor</th>
+                  <th role="columnheader" className={TH}>Event ID</th>
+                  <th role="columnheader" className={TH}>Estado</th>
+                  <th role="columnheader" className={TH}>Recibido</th>
+                  <th role="columnheader" className={TH}>Inspección</th>
+                  <th role="columnheader" className={TH}>Error</th>
+                  <th role="columnheader" className={TH}>Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody role="rowgroup" className="divide-y divide-slate-100">
                 {eventos.map((ev) => {
                   const badge = ESTADO_EVENTO[ev.estado] ?? {
                     label: ev.estado,
@@ -308,43 +308,43 @@ export default function EventosSection() {
                   const detalle = detalles[ev.id];
                   return (
                     <Fragment key={ev.id}>
-                      <tr className="hover:bg-slate-50 transition">
-                        <td
+                      <tr role="row" className="hover:bg-slate-50 transition">
+                        <td role="cell"
                           className={`${TD} font-mono text-xs text-slate-800`}
                         >
                           {ev.tipo}
                         </td>
-                        <td className={`${TD} text-slate-500`}>
+                        <td role="cell" data-label="Proveedor" className={`${TD} text-slate-500`}>
                           {ev.proveedor}
                         </td>
-                        <td
+                        <td role="cell" data-label="Event ID"
                           className={`${TD} font-mono text-xs text-slate-500`}
                         >
                           {ev.event_id}
                         </td>
-                        <td className={TD}>
+                        <td role="cell" data-label="Estado" className={TD}>
                           <span className={`${BADGE} ${badge.cls}`}>
                             {badge.label}
                           </span>
                         </td>
-                        <td
+                        <td role="cell" data-label="Recibido"
                           className={`${TD} text-slate-500 whitespace-nowrap`}
                         >
                           {formatFecha(ev.recibido)}
                         </td>
-                        <td
+                        <td role="cell" data-label="Inspección"
                           className={`${TD} font-mono text-xs text-slate-500`}
                         >
                           {ev.inspeccion ? `#${ev.inspeccion}` : <EmptyValue label="Sin inspección" />}
                         </td>
-                        <td
+                        <td role="cell" data-label="Error"
                           className={`${TD} text-xs text-red-600 max-w-xs break-words`}
                         >
                           {ev.error || (
                             <span className="text-slate-500"><EmptyValue label="Sin error" /></span>
                           )}
                         </td>
-                        <td className={`${TD} whitespace-nowrap`}>
+                        <td role="cell" data-label="Acciones" className={`${TD} whitespace-nowrap`}>
                           <div className="flex gap-3">
                             <button
                               type="button"
@@ -373,8 +373,8 @@ export default function EventosSection() {
                         </td>
                       </tr>
                       {abierto === ev.id && (
-                        <tr id={`evento-detalle-${ev.id}`}>
-                          <td colSpan={8} className={`${TD} bg-slate-50`}>
+                        <tr role="row" id={`evento-detalle-${ev.id}`}>
+                          <td role="cell" colSpan={8} className={`${TD} bg-slate-50`}>
                             {!detalle ? (
                               <p className="text-xs text-slate-600">
                                 Cargando detalle…
