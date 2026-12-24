@@ -134,7 +134,9 @@ class DescripcionEnElActaTest(TestCase):
     def _texto(self, descripcion):
         from .services.pdf_generator import _texto_evidencia
         ev = Evidencia.objects.create(inspeccion=self.insp, foto='evidencias/x.jpg', descripcion=descripcion)
-        return _texto_evidencia(ev)
+        quien, texto = _texto_evidencia(ev).split(': ', 1)
+        self.assertEqual(quien, 'Descripción del operario')
+        return texto
 
     def test_conserva_los_saltos_de_linea(self):
         self.assertEqual(self._texto('uno\ndos\r\ntres'), 'uno<br/>dos<br/>tres')

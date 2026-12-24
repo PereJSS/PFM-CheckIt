@@ -580,14 +580,20 @@ class ReselladoManifiestosTest(_ConInspeccion, TestCase):
 # ---------------------------------------------------------------------------
 
 def _texto(flowables):
-    from reportlab.platypus import Paragraph, Table
+    """Texto de los flowables, también el de tablas, celdas con varios elementos y grupos."""
+    from reportlab.platypus import KeepTogether, Paragraph, Table
     partes = []
     for f in flowables:
         if isinstance(f, Paragraph):
             partes.append(f.getPlainText())
+        elif isinstance(f, KeepTogether):
+            partes.append(_texto(f._content))
         elif isinstance(f, Table):
-            for fila in f._cellvalues:
-                partes.extend(c.getPlainText() if isinstance(c, Paragraph) else str(c) for c in fila)
+            partes.extend(_texto(fila) for fila in f._cellvalues)
+        elif isinstance(f, (list, tuple)):
+            partes.append(_texto(f))
+        elif isinstance(f, str):
+            partes.append(f)
     return '\n'.join(partes)
 
 
