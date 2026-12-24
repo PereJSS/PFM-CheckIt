@@ -32,4 +32,18 @@ export default defineConfig([
       "promise/catch-or-return": ["error", { allowThen: true, allowFinally: true }],
     },
   },
+  {
+    files: ["src/**/*.{js,jsx}"],
+    rules: {
+      // `outline-none` quita el contorno también en alto contraste, donde `ring-*` no se pinta y
+      // el foco deja de verse (WCAG 2.4.7). `outline-hidden` lo conserva en ese modo.
+      "no-restricted-syntax": [
+        "error",
+        ...["Literal[value=/outline-none/]", "TemplateElement[value.raw=/outline-none/]"].map((selector) => ({
+          selector,
+          message: "Usa «outline-hidden»: con «outline-none» el foco no se ve en alto contraste.",
+        })),
+      ],
+    },
+  },
 ]);

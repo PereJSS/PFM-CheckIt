@@ -108,6 +108,37 @@ describe("AdminPage: plantillas que no cargan", () => {
   });
 });
 
+describe("AdminPage: listados que no cargan", () => {
+  const LISTS = [
+    ["Propiedades", "/propiedades/", /No se pudieron cargar las propiedades/, /Aún no tienes propiedades/],
+    ["Operarios", "/usuarios/operarios/", /No se pudieron cargar los operarios/, /Aún no hay operarios/],
+  ];
+
+  it.each(LISTS)("%s: si falla la carga, no dice que no hay ninguno", async (tab, url, failed, empty) => {
+    api.get.mockImplementation((u) => (u === url ? Promise.reject(new Error("x")) : Promise.resolve({ data: [] })));
+    render(<AdminPage />);
+    await userEvent.click(screen.getByRole("tab", { name: tab }));
+    expect(await screen.findByText(failed)).toBeTruthy();
+    expect(screen.queryByText(empty)).toBeNull();
+    // Ni sigue diciendo que carga: ya ha fallado
+    expect(screen.getByText("Cargando…").closest("[hidden]")).toBeTruthy();
+  });
+
+  it.each(LISTS)("%s: hasta tener respuesta dice que está cargando", async (tab, url, _failed, empty) => {
+    let answer;
+    api.get.mockImplementation((u) =>
+      u === url ? new Promise((resolve) => (answer = resolve)) : Promise.resolve({ data: [] }),
+    );
+    render(<AdminPage />);
+    await userEvent.click(screen.getByRole("tab", { name: tab }));
+    expect(screen.getByText("Cargando…")).toBeTruthy();
+    expect(screen.queryByText(empty)).toBeNull();
+    answer({ data: [] });
+    expect(await screen.findByText(empty)).toBeTruthy();
+    expect(screen.queryByText("Cargando…")).toBeNull();
+  });
+});
+
 describe("AdminPage: cerrar sesión", () => {
   it("el botón anula la sesión en el servidor (salir)", async () => {
     render(<AdminPage />);

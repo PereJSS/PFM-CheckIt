@@ -17,7 +17,7 @@ function PantallaDeError({ reintentar }) {
     <main className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 p-4 text-center">
       {/* Además del foco: TalkBack no siempre lee el párrafo que sigue al título enfocado */}
       <div role="alert" className="flex flex-col items-center gap-4">
-        <h1 ref={titulo} tabIndex={-1} className="text-lg font-semibold text-slate-900 focus:outline-none">
+        <h1 ref={titulo} tabIndex={-1} className="text-lg font-semibold text-slate-900 focus:outline-hidden">
           Algo ha fallado en esta pantalla
         </h1>
         <p className="text-slate-700 max-w-md">

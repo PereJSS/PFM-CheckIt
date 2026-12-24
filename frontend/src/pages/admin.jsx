@@ -165,6 +165,9 @@ export default function AdminPage() {
   // Avisos de Propiedades y Operarios, aparte del de inspecciones (que decide su estado vacío)
   const [avisoProp, setAvisoProp] = useState(null);
   const [avisoOp, setAvisoOp] = useState(null);
+  // Sin una respuesta no se sabe si hay o no: «Aún no tienes…» solo sale tras recibirla
+  const [propLoaded, setPropLoaded] = useState(false);
+  const [opLoaded, setOpLoaded] = useState(false);
   const [downloading, setDownloading] = useState(null);
   // Una descarga a la vez (el state llega tarde para frenar un doble clic) y su
   // AbortController, que corta la espera del PDF si se sale del panel
@@ -208,6 +211,7 @@ export default function AdminPage() {
         .get("/propiedades/")
         .then((res) => {
           setPropiedades(res.data);
+          setPropLoaded(true);
           setAvisoProp(null);
         })
         .catch(() => setAvisoProp("No se pudieron cargar las propiedades.")),
@@ -219,6 +223,7 @@ export default function AdminPage() {
         .get("/usuarios/operarios/")
         .then((res) => {
           setOperarios(res.data);
+          setOpLoaded(true);
           setAvisoOp(null);
         })
         .catch(() => setAvisoOp("No se pudieron cargar los operarios.")),
@@ -647,7 +652,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, propiedad: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Selecciona una propiedad…</option>
                       {propiedades.map((p) => (
@@ -669,7 +674,7 @@ export default function AdminPage() {
                       onChange={(e) =>
                         setForm((f) => ({ ...f, operario: e.target.value }))
                       }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Selecciona un operario…</option>
                       {operarios.map((o) => (
@@ -808,7 +813,7 @@ export default function AdminPage() {
                                   type="button"
                                   aria-label={`Aplicar checklist a la inspección ${insp.id}`}
                                   onClick={() => handleAplicarChecklist(insp.id)}
-                                  className="min-h-8 px-2 rounded text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                                  className="min-h-8 px-2 rounded text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600"
                                 >
                                   Aplicar checklist
                                 </button>
@@ -944,10 +949,13 @@ export default function AdminPage() {
               </div>
             )}
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+            <div
+              className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm"
+              hidden={propiedades.length === 0 && Boolean(avisoProp)}
+            >
               {propiedades.length === 0 ? (
                 <p className="px-5 py-10 text-center text-slate-500 text-sm">
-                  Aún no tienes propiedades. Crea la primera.
+                  {propLoaded ? "Aún no tienes propiedades. Crea la primera." : "Cargando…"}
                 </p>
               ) : (
                 <ScrollArea label="Tabla de propiedades">
@@ -1101,10 +1109,13 @@ export default function AdminPage() {
               </div>
             )}
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+            <div
+              className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm"
+              hidden={operarios.length === 0 && Boolean(avisoOp)}
+            >
               {operarios.length === 0 ? (
                 <p className="px-5 py-10 text-center text-slate-500 text-sm">
-                  Aún no hay operarios. Crea el primero.
+                  {opLoaded ? "Aún no hay operarios. Crea el primero." : "Cargando…"}
                 </p>
               ) : (
                 <ScrollArea label="Tabla de operarios">
