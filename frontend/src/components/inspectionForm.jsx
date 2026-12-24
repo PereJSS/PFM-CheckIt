@@ -20,8 +20,12 @@ import {
   superponerMarcas,
   textoFaltas,
 } from "../services/checklists";
+import ActionBar from "./ActionBar";
+import Button from "./Button";
 import ChecklistFlow from "./ChecklistFlow";
+import Icon from "./Icon";
 import api from "../services/api";
+import { trackWork } from "../services/workInProgress";
 import {
   DESCRIPCION_MAX,
   limpiarDescripcion,
@@ -300,7 +304,7 @@ function CameraModal({ onCapture, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex overflow-y-auto bg-black/80 p-4">
       <div
         ref={dialogoRef}
         role="dialog"
@@ -308,7 +312,7 @@ function CameraModal({ onCapture, onClose }) {
         aria-labelledby="camara-titulo"
         tabIndex={-1}
         onKeyDown={teclado}
-        className="w-full max-w-lg bg-black rounded-2xl overflow-hidden shadow-2xl focus:outline-none"
+        className="m-auto w-full max-w-lg bg-black rounded-2xl overflow-hidden shadow-2xl focus:outline-hidden"
       >
         {/* Cabecera */}
         <div className="flex items-center justify-between px-4 py-3 bg-slate-900">
@@ -317,7 +321,7 @@ function CameraModal({ onCapture, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="Cerrar cámara"
-            className="min-w-11 min-h-11 -my-2 -mr-2 rounded-lg text-slate-300 hover:text-white transition text-lg leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="min-w-11 min-h-11 -my-2 -mr-2 rounded-lg text-slate-300 hover:text-white transition text-lg leading-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white"
           >
             ✕
           </button>
@@ -366,7 +370,7 @@ function CameraModal({ onCapture, onClose }) {
           {error ? (
             <>
               {/* sr-only y no hidden: el selector sigue siendo alcanzable con el teclado */}
-              <label className="inline-flex items-center min-h-11 px-5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer transition focus-within:ring-2 focus-within:ring-white focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
+              <label className="inline-flex items-center min-h-11 px-5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold cursor-pointer transition focus-within:ring-2 focus-within:ring-white focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
                 Seleccionar archivo
                 <input
                   type="file"
@@ -379,7 +383,7 @@ function CameraModal({ onCapture, onClose }) {
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-11 px-5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+                  className="min-h-11 px-5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
                 >
                   Cancelar
                 </button>
@@ -391,7 +395,7 @@ function CameraModal({ onCapture, onClose }) {
               onClick={handleShoot}
               disabled={!ready}
               aria-label={ready ? "Hacer foto" : "Hacer foto (preparando la cámara…)"}
-              className="w-16 h-16 rounded-full bg-white border-4 border-slate-400 hover:border-blue-400 disabled:opacity-40 transition shadow-lg active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+              className="w-16 h-16 rounded-full bg-white border-4 border-slate-400 hover:border-brand-200 disabled:opacity-40 transition shadow-lg active:scale-95 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             />
           )}
         </div>
@@ -412,7 +416,7 @@ function CameraModal({ onCapture, onClose }) {
             <button
               type="button"
               onClick={onClose}
-              className="min-h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+              className="min-h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             >
               Hecho, cerrar la cámara
             </button>
@@ -427,22 +431,23 @@ function CameraModal({ onCapture, onClose }) {
 // pantalla anuncien cada cambio (un role=status recién insertado se anuncia mal)
 function AvisoEstado({ status }) {
   const clase = (tipo) =>
-    `mt-4 px-4 py-3 rounded-lg text-sm font-medium ${
+    `rounded-xl px-3 py-2 text-sm font-medium ${
       tipo === "success"
         ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
         : tipo === "error"
           ? "bg-red-50 text-red-800 border border-red-200"
-          : "bg-blue-50 text-blue-800 border border-blue-200"
+          : "bg-brand-50 text-brand-800 border border-brand-200"
     }`;
   return (
-    <>
+    // Vacías no dejan hueco en la barra (el margen anula la separación entre botones)
+    <div className="not-has-[p]:-mb-2">
       <div role="status" aria-live="polite" aria-atomic="true">
-        {status && status.type !== "error" && <p className={clase(status.type)}>{status.text}</p>}
+        {status && status.type !== "error" && <p key={status.number} className={clase(status.type)}>{status.text}</p>}
       </div>
       <div role="alert" aria-atomic="true">
-        {status?.type === "error" && <p className={clase("error")}>{status.text}</p>}
+        {status?.type === "error" && <p key={status.number} className={clase("error")}>{status.text}</p>}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -461,7 +466,13 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   // Mismo recuento que el servidor
   const largoDescripcion = longitudDescripcion(description);
   const sobranDescripcion = largoDescripcion - DESCRIPCION_MAX;
-  const [status, setStatus] = useState(null);
+  const [status, putStatus] = useState(null);
+  // Cada aviso lleva su número: uno igual al anterior también se vuelve a anunciar
+  const statusNumber = useRef(0);
+  const setStatus = (next) => {
+    statusNumber.current += 1;
+    putStatus(next && { ...next, number: statusNumber.current });
+  };
   const [cameraOpen, setCameraOpen] = useState(false);
   // Input oculto para abrir cámara nativa en móvil.
   const fileInputRef = useRef(null);
@@ -480,7 +491,12 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   const selectorEstancia = useRef(null);
   const idEstancia = useId();
   const enfocarEstancia = useRef(false);
+  // Al registrar un daño también desaparece el botón pulsado: el foco va al título
+  const damageTitle = useRef(null);
+  // Estancia del checklist abierta: mientras lo está, en pantalla solo va ella
+  const [checklistRoomId, setChecklistRoomId] = useState(null);
   useEffect(() => {
+    if (step === 2) damageTitle.current?.focus();
     if (step === 1 && enfocarEstancia.current) {
       enfocarEstancia.current = false;
       selectorEstancia.current?.focus();
@@ -492,6 +508,8 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   const [reintentos, setReintentos] = useState(0);
   // Por punto, la última marca hecha: una respuesta o un rechazo tardío de una anterior no la pisa
   const secuencia = useRef({});
+  // Por punto, lo enviado que aún no ha contestado el servidor: { count, changes, previous }
+  const inFlight = useRef(new Map());
 
   useEffect(() => {
     let vigente = true;
@@ -562,25 +580,43 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
     );
 
   // Marca optimista: se ve al momento; sin red queda en el móvil y se sube después
-  const marcar = async (punto, cambios) => {
+  const marcar = (punto, cambios) => trackWork(sendMark(punto, cambios));
+
+  // El servidor descarta una marca si ya tiene otra posterior del mismo punto. Si dos se
+  // cruzan por el camino (la nota y, al momento, el resultado) se perdería la primera: por
+  // eso la siguiente lleva también lo que sigue en camino
+  const sendMark = async (punto, own) => {
     const id = punto.id;
+    const flight = inFlight.current.get(id) || { count: 0, changes: {}, previous: {} };
+    const cambios = { ...flight.changes, ...own };
     const mia = (secuencia.current[id] || 0) + 1;
     secuencia.current[id] = mia;
     const esLaUltima = () => secuencia.current[id] === mia;
-    // Solo se deshace lo que cambió esta marca (no la nota si se marcó el resultado)
-    const anterior = Object.fromEntries(
-      Object.keys(cambios).map((k) => [k, k === "nota" ? punto.nota || "" : (punto[k] ?? null)]),
-    );
+    // A qué volver si se rechaza: lo que ya iba en camino tampoco estaba guardado
+    flight.previous = {
+      ...Object.fromEntries(Object.keys(own).map((k) => [k, k === "nota" ? punto.nota || "" : (punto[k] ?? null)])),
+      ...flight.previous,
+    };
+    flight.changes = cambios;
+    flight.count += 1;
+    inFlight.current.set(id, flight);
     const nuevo = { resultado: punto.resultado ?? null, nota: punto.nota || "", ...cambios };
     const ahora = new Date().toISOString();
     actualizarPunto(id, cambios);
 
     let respuesta;
     try {
-      respuesta = await marcarPunto(inspectionId, id, { ...cambios, marcado_en_dispositivo: ahora });
+      try {
+        respuesta = await marcarPunto(inspectionId, id, { ...cambios, marcado_en_dispositivo: ahora });
+        // Guardado: un rechazo posterior ya no lo deshace
+        flight.previous = { ...flight.previous, ...cambios };
+      } finally {
+        flight.count -= 1;
+        if (flight.count === 0) inFlight.current.delete(id);
+      }
     } catch (error) {
       if (esRechazoDefinitivo(error)) {
-        if (esLaUltima()) actualizarPunto(id, anterior);
+        if (esLaUltima()) actualizarPunto(id, flight.previous);
         setStatus({ type: "error", text: `No se ha guardado la marca: ${motivoDelRechazo(error, "la marca")}` });
         return;
       }
@@ -594,7 +630,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
         });
       } catch (e) {
         console.error("No se pudo guardar la marca en el móvil", e);
-        if (esLaUltima()) actualizarPunto(id, anterior);
+        if (esLaUltima()) actualizarPunto(id, flight.previous);
         setStatus({
           type: "error",
           // Reintentar no lo arregla: hay otra marca pendiente de otro usuario en el punto
@@ -608,7 +644,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
     }
 
     // Guardada en el servidor: una marca anterior del mismo punto pendiente en el móvil sobra
-    quitarMarcaOffline(inspectionId, id, ahora).catch((e) =>
+    trackWork(quitarMarcaOffline(inspectionId, id, ahora)).catch((e) =>
       console.warn("No se pudo quitar la marca pendiente del móvil", e),
     );
     if (respuesta?.punto && esLaUltima()) {
@@ -630,7 +666,9 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
   // Toda foto va a la cola del móvil (PWA, sesión 3): huella y miniatura (en un Web
   // Worker), guardar y pedir que se suba en segundo plano, de una en una. El operario no
   // espera a la red y puede hacer la siguiente al momento. Devuelve si se guardó.
-  const processFile = async (file, destino = null, { desdeCamara = true } = {}) => {
+  const processFile = (...args) => trackWork(savePhoto(...args));
+
+  const savePhoto = async (file, destino = null, { desdeCamara = true } = {}) => {
     // Foto de un punto del checklist: su estancia manda
     const punto = destino;
     const room = punto ? punto.estancia : estanciaElegida;
@@ -706,7 +744,8 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
 
   // Fin del daño en curso de «Otras fotos»: vuelve a elegir estancia
   const terminarDano = () => {
-    if (fotosDelDano > 0) {
+    if (fotosDelDano === 0) setStatus(null);
+    else {
       setStatus({
         type: "info",
         text: `Daño en ${estanciaElegida} terminado: ${fotosDelDano === 1 ? "1 foto" : `${fotosDelDano} fotos`}. Elige otra estancia.`,
@@ -766,6 +805,11 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       setStatus({ type: "error", text: "No se ha podido cargar el checklist: pulsa «Reintentar» antes de finalizar." });
       return;
     }
+    // Una marca sin respuesta podría llegar con la inspección ya cerrada y perderse
+    if (inFlight.current.size > 0) {
+      setStatus({ type: "error", text: "Todavía se está guardando una marca del checklist. Espera un momento y vuelve a finalizar." });
+      return;
+    }
     let pending;
     let marcas;
     try {
@@ -793,6 +837,12 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       return;
     }
 
+    // «Finalizar» está donde un momento antes había otro botón: un doble toque no puede cerrarla
+    if (!window.confirm("¿Finalizar la inspección? Después no podrás añadir más fotos ni cambiar el checklist.")) {
+      setStatus(null);
+      return;
+    }
+
     setStatus({ type: "loading", text: "Finalizando inspección…" });
     try {
       await api.patch(`/inspecciones/${inspectionId}/`, {
@@ -811,6 +861,29 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       });
     }
   };
+
+  const hasChecklist = Boolean(checklist?.tiene_checklist);
+  const inChecklistRoom =
+    hasChecklist && step === 1 && checklist.estancias.some((e) => e.id === checklistRoomId);
+  // El aviso era de lo que se deja: en la barra fija seguiría ocupando sitio
+  const changeChecklistRoom = (id) => {
+    setStatus(null);
+    setChecklistRoomId(id);
+  };
+  const registerDamage = (
+    <Button
+      variant={hasChecklist ? "secondary" : "primary"}
+      size={hasChecklist ? "md" : "lg"}
+      key="register"
+      onClick={() => {
+        setStatus(null);
+        setStep(2);
+      }}
+      disabled={!estanciaElegida}
+    >
+      Registrar daño en {estanciaElegida || "esta sala"}
+    </Button>
+  );
 
   return (
     <>
@@ -837,24 +910,28 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       )}
 
       {cargaChecklist === "error" && (
-        <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 text-red-800 border border-red-200 text-sm">
+        <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-[15px] text-red-800">
           <p>
             No se ha podido cargar el checklist de esta inspección. Si tiene checklist, no podrás finalizarla hasta
             cargarlo.
           </p>
-          <button
-            type="button"
-            onClick={() => setReintentos((n) => n + 1)}
-            className="mt-2 min-h-11 px-4 rounded-lg border-2 border-red-700 font-semibold text-red-800 hover:bg-red-100"
-          >
+          <Button variant="danger" onClick={() => setReintentos((n) => n + 1)} className="mt-3">
             Reintentar
-          </button>
+          </Button>
         </div>
       )}
-      {checklist?.tiene_checklist && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-6">
+
+      {errorFotos && (
+        <p role="alert" className="mb-4 text-[15px] text-red-700">
+          No se pudieron leer las fotos guardadas en este móvil: puede que la tira no las muestre todas.
+        </p>
+      )}
+
+      {/* Una tarea cada vez: al registrar un daño, el checklist se aparta */}
+      {hasChecklist && step === 1 && (
+        <div className="mb-6">
           {cargaChecklist === "movil" && (
-            <p className="mb-3 text-xs text-slate-600">Sin conexión: es el checklist guardado en este móvil.</p>
+            <p className="mb-3 text-sm text-slate-600">Sin conexión: es el checklist guardado en este móvil.</p>
           )}
           <ChecklistFlow
             checklist={checklist}
@@ -862,37 +939,27 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
             fotosLocales={fotosLocales}
             onMarcar={marcar}
             onFoto={fotoDePunto}
+            roomId={checklistRoomId}
+            onRoomChange={changeChecklistRoom}
           />
-          {/* Los avisos van aquí, junto a lo que se acaba de marcar */}
-          <AvisoEstado status={status} />
         </div>
       )}
 
-      <section aria-labelledby={checklist?.tiene_checklist ? "otras-fotos-titulo" : undefined}>
-      {checklist?.tiene_checklist && (
-        <h2 id="otras-fotos-titulo" className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
-          Otras fotos
-        </h2>
-      )}
-
-      {/* Tarjeta principal del flujo de inspección. */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {/* Barra de progreso */}
-        <div className="flex border-b border-slate-100">
-          {[1, 2].map((s) => (
-            <div
-              key={s}
-              className={`flex-1 h-1 transition-all ${step >= s ? "bg-blue-600" : "bg-slate-100"}`}
-            />
-          ))}
-        </div>
-
-        <div className="p-6">
-          {/* Paso 1: seleccionar estancia y/o finalizar inspección. */}
+      {!inChecklistRoom && (
+        <section
+          aria-labelledby={step === 2 ? "damage-title" : hasChecklist ? "otras-fotos-titulo" : undefined}
+          className="mb-6 flex flex-col gap-4"
+        >
+          {/* Paso 1: elegir la estancia del daño. */}
           {step === 1 && (
-            <div className="flex flex-col gap-5">
+            <>
+              {hasChecklist && (
+                <h2 id="otras-fotos-titulo" className="text-lg font-bold text-slate-900">
+                  Otras fotos
+                </h2>
+              )}
               <div>
-                <label htmlFor={idEstancia} className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">
+                <label htmlFor={idEstancia} className="mb-1.5 block text-[15px] font-semibold text-slate-900">
                   Estancia a inspeccionar
                 </label>
                 <select
@@ -900,7 +967,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                   id={idEstancia}
                   value={estanciaElegida}
                   onChange={(e) => setRoom(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="min-h-13 w-full rounded-xl border border-slate-500 bg-white px-3 text-base text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-brand-600"
                 >
                   <option value="">Selecciona una estancia…</option>
                   {ROOMS.map((r) => (
@@ -910,36 +977,25 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                   ))}
                 </select>
               </div>
-
-              <button
-                onClick={() => setStep(2)}
-                disabled={!estanciaElegida}
-                className="py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                Registrar daño en {estanciaElegida || "esta sala"}
-              </button>
-
-              <div className="border-t border-slate-100 pt-4">
-                <button
-                  onClick={handleComplete}
-                  className="w-full py-2.5 rounded-lg border border-emerald-300 text-emerald-700 text-sm font-semibold hover:bg-emerald-50 transition"
-                >
-                  Finalizar inspección
-                </button>
-              </div>
-            </div>
+              {/* Con checklist, la acción principal es el checklist: esta va con su selector */}
+              {hasChecklist && registerDamage}
+            </>
           )}
 
-          {/* Paso 2: describir daño y capturar/subir evidencia fotográfica. */}
+          {/* Paso 2: describir el daño; la cámara está en la barra de acciones. */}
           {step === 2 && (
-            <div className="flex flex-col gap-5">
+            <>
+              <h2
+                id="damage-title"
+                ref={damageTitle}
+                tabIndex={-1}
+                className="text-2xl font-bold tracking-tight text-slate-900 focus:outline-hidden"
+              >
+                Daño en {estanciaElegida}
+              </h2>
               <div>
-                <label
-                  htmlFor="descripcion-dano"
-                  className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2"
-                >
-                  Descripción del daño en{" "}
-                  <span className="text-slate-800">{estanciaElegida}</span>
+                <label htmlFor="descripcion-dano" className="mb-1.5 block text-[15px] font-semibold text-slate-900">
+                  Descripción del daño<span className="sr-only"> en {estanciaElegida}</span>
                 </label>
                 <textarea
                   id="descripcion-dano"
@@ -962,15 +1018,15 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                     if (errorDescripcion) setErrorDescripcion(motivoDescripcionNoValida(texto));
                   }}
                   placeholder="Ej: Arañazo profundo en la puerta del armario…"
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-500 text-sm text-slate-900 bg-white placeholder:text-slate-500 resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                  className="block h-28 w-full resize-none rounded-xl border border-slate-500 bg-white px-3 py-3 text-base text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-brand-600"
                 />
                 {/* Siempre montado: el error se anuncia al aparecer */}
-                <p id="descripcion-error" role="alert" className="mt-1 text-xs font-medium text-red-700">
+                <p id="descripcion-error" role="alert" className="mt-1 text-sm font-medium text-red-700">
                   {errorDescripcion}
                 </p>
                 <p
                   id="contador-descripcion"
-                  className={`mt-1 text-xs text-right ${sobranDescripcion > 0 ? "font-semibold text-red-700" : "text-slate-600"}`}
+                  className={`mt-1 text-right text-sm ${sobranDescripcion > 0 ? "font-semibold text-red-700" : "text-slate-600"}`}
                 >
                   {largoDescripcion} de {DESCRIPCION_MAX} caracteres
                   {sobranDescripcion > 0 &&
@@ -979,88 +1035,57 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
                 {/* Región de estado siempre montada: el aviso se anuncia al aparecer */}
                 <div role="status">
                   {descripcionLimpiada && (
-                    <p id="descripcion-limpiada" className="mt-1 text-xs text-slate-700">
+                    <p id="descripcion-limpiada" className="mt-1 text-sm text-slate-700">
                       Se han quitado caracteres invisibles que el servidor no acepta.
                     </p>
                   )}
                 </div>
               </div>
-
-              {/* Botón cámara principal */}
-              <button
-                onClick={openCamera}
-                className="flex flex-col items-center gap-3 p-6 rounded-xl border-2 border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50 transition w-full"
-              >
-                <svg
-                  aria-hidden="true"
-                  className="w-8 h-8 text-slate-600"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.5}
-                    d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
-                  />
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.5}
-                    d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"
-                  />
-                </svg>
-                <span className="text-sm font-semibold text-slate-700">
-                  {isMobileDevice ? "Abrir cámara del móvil" : "Abrir cámara"}
-                </span>
-                {isMobileDevice && (
-                  <span className="text-xs text-slate-600 text-center">
-                    Se abrirá la app de cámara del dispositivo para que la foto
-                    se tome con vista previa nativa.
-                  </span>
-                )}
-                <span className="text-xs text-slate-600">
-                  La foto se sellará con SHA-256 localmente
-                </span>
-              </button>
-
-              {fotosDelDano > 0 && (
-                <button
-                  type="button"
-                  onClick={terminarDano}
-                  className="min-h-11 py-2.5 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 transition"
-                >
-                  Hecho: terminar con este daño ({fotosDelDano === 1 ? "1 foto" : `${fotosDelDano} fotos`})
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={terminarDano}
-                className="min-h-11 text-sm text-slate-600 hover:text-slate-900 transition"
-              >
-                <span aria-hidden="true">← </span>Volver
-              </button>
-            </div>
+            </>
           )}
 
-          {/* Mensajes de estado del flujo (con checklist, van junto a él) */}
-          {!checklist?.tiene_checklist && <AvisoEstado status={status} />}
-        </div>
-      </div>
-      <div className="mt-3">
-        {errorFotos && (
-          <p role="alert" className="mb-2 text-sm text-red-700">
-            No se pudieron leer las fotos guardadas en este móvil: puede que la tira no las muestre todas.
-          </p>
+          <TiraFotos
+            etiqueta="Otras fotos hechas en este móvil"
+            fotos={fotosLocales.filter((f) => f.punto == null)}
+          />
+        </section>
+      )}
+
+      <ActionBar>
+        {/* Los avisos van en la barra: se ven aunque el checklist sea largo */}
+        <AvisoEstado status={status} />
+        {inChecklistRoom ? (
+          <Button variant="secondary" size="lg" key="rooms" onClick={() => changeChecklistRoom(null)}>
+            Volver a estancias
+          </Button>
+        ) : step === 2 ? (
+          <>
+            <Button key="camera" size="lg" onClick={openCamera}>
+              <Icon name="camera" className="size-6" />
+              {fotosDelDano > 0 ? "Hacer otra foto" : "Abrir cámara"}
+            </Button>
+            <Button key="end-damage" variant="neutral" onClick={terminarDano}>
+              {fotosDelDano > 0
+                ? `Hecho: terminar con este daño (${fotosDelDano === 1 ? "1 foto" : `${fotosDelDano} fotos`})`
+                : "Elegir otra estancia"}
+            </Button>
+          </>
+        ) : (
+          <>
+            {!hasChecklist && registerDamage}
+            {/* Con `key` propias: React no convierte en este el botón que se acaba de pulsar */}
+            <Button
+              key="complete"
+              variant="neutral"
+              size={hasChecklist ? "lg" : "md"}
+              onClick={handleComplete}
+              disabled={cargaChecklist === "cargando"}
+            >
+              Finalizar inspección
+            </Button>
+          </>
         )}
-        <TiraFotos
-          etiqueta="Otras fotos hechas en este móvil"
-          fotos={fotosLocales.filter((f) => f.punto == null)}
-        />
-      </div>
-      </section>
+      </ActionBar>
     </>
   );
 }

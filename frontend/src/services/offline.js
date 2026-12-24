@@ -136,6 +136,21 @@ export async function reintentarEvidencia(id, { description } = {}) {
   avisarCola({ id, estado: "pendiente" });
 }
 
+// Cuántas fotos y marcas del usuario de la sesión faltan por subir y cuántas fotos rechazó el
+// servidor, para la franja de estado
+export async function getQueueCounts() {
+  const db = await initDB();
+  const userId = getUsuarioIdGuardado();
+  const [evidences, marks] = await Promise.all([db.getAll("evidences"), db.getAll("marcas")]);
+  const mine = evidences.filter((item) => item.synced !== true && esDelUsuario(item, userId));
+  const rejected = mine.filter((item) => item.rechazada === true).length;
+  return {
+    photos: mine.length - rejected,
+    marks: marks.filter((m) => esDelUsuario(m, userId)).length,
+    rejected,
+  };
+}
+
 async function borrarEvidencia(id) {
   const db = await initDB();
   await db.delete("evidences", id);

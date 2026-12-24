@@ -14,6 +14,8 @@ vi.mock("../../services/offline", () => ({
   reintentarEvidencia: vi.fn(),
   syncPendingMarcas: vi.fn(),
   keepOnlyChecklists: vi.fn().mockResolvedValue(undefined),
+  getQueueCounts: vi.fn().mockResolvedValue({ photos: 0, marks: 0, rejected: 0 }),
+  suscribirColaFotos: vi.fn(() => () => {}),
   EVENTO_BD_BLOQUEADA: "checkit-bd-bloqueada",
 }));
 
@@ -37,6 +39,8 @@ const cambiarVisibilidad = (estado) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 0, rejected: 0 });
+  offline.suscribirColaFotos.mockReturnValue(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(window, "confirm").mockReturnValue(true);
   // jsdom dice que hay red; se fija para que no dependa del entorno

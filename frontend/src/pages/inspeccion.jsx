@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from "react";
+import Button from "../components/Button";
+import Icon from "../components/Icon";
 import InspectionForm from "../components/inspectionForm";
+import SyncStatusBar from "../components/SyncStatusBar";
 import { useTituloPagina } from "../hooks/useTituloPagina";
 import api, { salir } from "../services/api";
 import {
@@ -23,9 +26,9 @@ import { horaDeArchivo } from "../utils/hora";
 
 // Diccionarios para mostrar estado con etiqueta legible y estilo visual consistente.
 const ESTADO_BADGE = {
-  PENDIENTE: "bg-slate-100 text-slate-600 ring-slate-200",
-  EN_PROGRESO: "bg-amber-50 text-amber-700 ring-amber-200",
-  COMPLETADA: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  PENDIENTE: "bg-slate-200 text-slate-700",
+  EN_PROGRESO: "bg-amber-100 text-amber-900",
+  COMPLETADA: "bg-emerald-100 text-emerald-900",
 };
 const ESTADO_LABEL = {
   PENDIENTE: "Pendiente",
@@ -56,6 +59,7 @@ const subirGuardada = (evidence) =>
 
 // Si quedan fotos sin subir (servidor caído, red que va y viene), otro intento al rato
 const REINTENTO_MS = 30000;
+const FOCUS_RING = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600";
 // Aviso al quitar la última rechazada (descartada, reintentada o corregida)
 const NO_QUEDAN_RECHAZADAS = "No quedan fotos rechazadas en este móvil.";
 
@@ -88,6 +92,11 @@ export default function InspectionPage() {
   const [syncInfo, setSyncInfo] = useState(null);
   // Sube tras cada sincronización con cambios: el formulario abierto recarga su checklist
   const [recargas, setRecargas] = useState(0);
+  // Sube cuando cambian las marcas guardadas en el móvil: la franja de estado las recuenta
+  const [marksVersion, setMarksVersion] = useState(0);
+  const refreshMarks = () => setMarksVersion((n) => n + 1);
+  // Cambia con cada resumen de subida: el mismo texto dos veces se vuelve a anunciar
+  const [syncInfoKey, setSyncInfoKey] = useState(0);
   // Fotos guardadas en el móvil que el servidor rechazó (no se reintentan solas)
   const [rechazadas, setRechazadas] = useState([]);
   // Corregir la descripción de una rechazada (p. ej. por caracteres invisibles) y
@@ -102,6 +111,20 @@ export default function InspectionPage() {
   const tituloRechazadas = useRef(null);
   // h1 de la pantalla (listado o detalle): adonde va el foco si desaparece el aviso
   const tituloPagina = useRef(null);
+  // Al abrir una inspección o volver al listado, el botón pulsado desaparece: el foco va al
+  // título, o a la tarjeta de la que se deja
+  const cards = useRef(new Map());
+  const lastOpened = useRef(null);
+  const selectedId = seleccionada?.id;
+  useEffect(() => {
+    if (selectedId !== undefined) {
+      lastOpened.current = selectedId;
+      tituloPagina.current?.focus();
+    } else if (lastOpened.current !== null) {
+      (cards.current.get(lastOpened.current) ?? tituloPagina.current)?.focus();
+      lastOpened.current = null;
+    }
+  }, [selectedId]);
 
   const cargarRechazadas = () => {
     const lectura = ++ultimaLectura.current;
@@ -152,6 +175,7 @@ export default function InspectionPage() {
     )
       .then((r) => {
         if (!montada.current) return;
+        refreshMarks();
         if (r.syncedCount > 0 || r.rejected.length > 0) setRecargas((n) => n + 1);
         if (r.rejected.length === 0) return;
         const n = r.rejected.length;
@@ -199,7 +223,10 @@ export default function InspectionPage() {
             if (navigator.onLine) sincronizarFotos();
           }, REINTENTO_MS);
         }
-        if (partes.length > 0) setSyncInfo(partes.join(" "));
+        if (partes.length > 0) {
+          setSyncInfo(partes.join(" "));
+          setSyncInfoKey((n) => n + 1);
+        }
       })
       .catch((e) => {
         console.error("Falló la sincronización de las fotos guardadas", e);
@@ -343,40 +370,70 @@ export default function InspectionPage() {
   const activas = inspecciones.filter(isActive);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <span className="text-xl font-bold tracking-tight text-slate-900">
-          CheckIt
-        </span>
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
-            Operario
-          </span>
-          <button
-            // Borra los checklists del móvil, anula el refresh en el servidor y va a /login
-            onClick={logOut}
-            className="text-sm text-slate-500 hover:text-slate-800 transition font-medium"
-          >
-            Cerrar sesión
-          </button>
+    <div data-operator-app className="flex min-h-dvh flex-col">
+      {/* Pegada arriba para que el estado de la subida esté siempre a la vista; en pantallas
+          muy bajas (apaisado, zoom del 400 %) no, porque taparía el contenido */}
+      <header className="z-10 bg-white [@media(min-height:30rem)]:sticky [@media(min-height:30rem)]:top-0">
+        <div className="mx-auto flex min-h-14 max-w-lg items-center gap-2 px-4">
+          {seleccionada ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  // Al volver, recarga para ver cambios hechos dentro del formulario.
+                  setSeleccionada(null);
+                  cargar();
+                }}
+                className={`-ml-3 inline-flex min-h-12 shrink-0 items-center gap-1 rounded-lg px-2 text-[15px] font-semibold text-brand-700 hover:bg-brand-50 ${FOCUS_RING}`}
+              >
+                <Icon name="back" />
+                Volver
+              </button>
+              <h1
+                ref={tituloPagina}
+                tabIndex={-1}
+                className="min-w-0 py-1.5 text-[17px] leading-tight font-bold text-slate-900 focus:outline-hidden"
+              >
+                {/* Dos líneas como mucho mientras la cabecera va pegada (entero, en el listado) */}
+                <span className="[@media(min-height:30rem)]:line-clamp-2 [overflow-wrap:anywhere]">
+                  {seleccionada.propiedad_nombre || "Inspección"}
+                </span>{" "}
+                <span className="block text-sm font-medium text-slate-600">#{seleccionada.id}</span>
+              </h1>
+            </>
+          ) : (
+            <>
+              <img src="/favicon.svg" alt="" className="size-7" />
+              <span className="flex-1 text-lg font-bold tracking-tight text-slate-900">CheckIt</span>
+              <button
+                type="button"
+                // Borra los checklists del móvil, anula el refresh en el servidor y va a /login
+                onClick={logOut}
+                className={`-mr-2 min-h-12 rounded-lg px-2 text-[15px] font-semibold text-slate-700 hover:bg-slate-100 ${FOCUS_RING}`}
+              >
+                Cerrar sesión
+              </button>
+            </>
+          )}
         </div>
+        <SyncStatusBar refreshKey={marksVersion} />
       </header>
 
-      <main className="max-w-lg mx-auto px-4 py-10">
+      <main className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 pt-5">
         {/* Mensajes de sincronización y estado de carga/errores. */}
         {/* Siempre montada: un role=status recién insertado se anuncia mal */}
         <div role="status" aria-live="polite" aria-atomic="true">
-          {syncInfo && <p className="mb-3 text-sm text-emerald-700">{syncInfo}</p>}
+          {syncInfo && <p key={syncInfoKey} className="mb-4 text-[15px] text-slate-700">{syncInfo}</p>}
         </div>
         {avisoLocal && (
-          <p role="alert" className="mb-3 text-sm text-red-600">
+          <p role="alert" className="mb-4 text-[15px] font-medium text-red-700">
             {avisoLocal}
           </p>
         )}
         {rechazadas.length > 0 && (
           <section
             aria-labelledby="titulo-rechazadas"
-            className="mb-4 px-4 py-3 rounded-lg border border-red-200 bg-red-50 text-sm text-red-700"
+            className="mb-6 rounded-xl border border-l-[6px] border-red-300 border-l-red-700 bg-white p-4 text-[15px] text-slate-700"
           >
             {/* Solo el título es región viva: la lista y los botones no se releen */}
             <div role="alert">
@@ -384,7 +441,7 @@ export default function InspectionPage() {
                 id="titulo-rechazadas"
                 ref={tituloRechazadas}
                 tabIndex={-1}
-                className="font-semibold focus:outline-none"
+                className="text-[17px] leading-snug font-bold text-red-800 focus:outline-hidden"
               >
                 El servidor no aceptó{" "}
                 {rechazadas.length === 1
@@ -397,7 +454,7 @@ export default function InspectionPage() {
               No aparecerán en el acta. Puedes reintentarlas o descartarlas y
               volver a tomarlas.
             </p>
-            <ul className="mt-2 flex flex-col gap-2">
+            <ul className="mt-3 flex flex-col divide-y divide-slate-200">
               {rechazadas.map((r, i) => {
                 const cual = `la foto ${i + 1} de ${rechazadas.length} (${r.room || "sin estancia"})`;
                 const enCorreccion = corrigiendo?.id === r.id ? corrigiendo : null;
@@ -408,50 +465,38 @@ export default function InspectionPage() {
                   error: `correccion-error-${r.id}`,
                 };
                 return (
-                  <li key={r.id} className="flex flex-col gap-2">
-                    {/* Motivo y acciones apilados: tres botones no caben al lado en 320 px */}
-                    <div className="flex flex-col gap-1">
+                  <li key={r.id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
+                    <div className="flex flex-col gap-3">
                       <span>
-                        <span className="font-medium">{r.room || "Sin estancia"}</span>
+                        <span className="font-semibold text-slate-900">{r.room || "Sin estancia"}</span>
                         : {r.motivo}
                       </span>
-                      <span className="flex flex-wrap gap-x-4 gap-y-1">
+                      <span className="grid grid-cols-2 gap-2">
                         {/* Las fotos de un punto del checklist se suben sin descripción */}
                         {!r.punto && !enCorreccion && (
-                          <button
-                            type="button"
+                          <Button
                             ref={(el) => {
                               if (el) botonesCorregir.current.set(r.id, el);
                               else botonesCorregir.current.delete(r.id);
                             }}
                             onClick={() => empezarCorreccion(r)}
                             aria-label={`Corregir descripción de ${cual}`}
-                            className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
+                            className="col-span-2"
                           >
                             Corregir descripción
-                          </button>
+                          </Button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => reintentar(r)}
-                          aria-label={`Reintentar ${cual}`}
-                          className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
-                        >
+                        <Button variant="neutral" onClick={() => reintentar(r)} aria-label={`Reintentar ${cual}`}>
                           Reintentar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => descartar(r)}
-                          aria-label={`Descartar ${cual}`}
-                          className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
-                        >
+                        </Button>
+                        <Button variant="danger" onClick={() => descartar(r)} aria-label={`Descartar ${cual}`}>
                           Descartar
-                        </button>
+                        </Button>
                       </span>
                     </div>
                     {enCorreccion && (
                       <form onSubmit={guardarCorreccion} noValidate className="flex flex-col gap-1">
-                        <label htmlFor={ids.campo} className="font-medium">
+                        <label htmlFor={ids.campo} className="font-semibold text-slate-900">
                           Descripción de {cual}
                         </label>
                         <textarea
@@ -469,43 +514,37 @@ export default function InspectionPage() {
                           onChange={(e) =>
                             setCorrigiendo((c) => ({ ...c, texto: e.target.value, error: null }))
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-slate-500 text-base text-slate-900 bg-white resize-none h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          className="h-28 w-full resize-none rounded-xl border border-slate-500 bg-white px-3 py-3 text-base text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-brand-600"
                         />
-                        <p id={ids.contador} className="text-xs text-slate-600 text-right">
+                        <p id={ids.contador} className="text-right text-sm text-slate-600">
                           {/* Como el servidor: un emoji es un carácter (no dos) */}
                           {[...enCorreccion.texto].length} de {DESCRIPCION_MAX} caracteres
                         </p>
                         {enCorreccion.limpiada && (
-                          <p id={ids.limpiada} className="text-xs text-slate-700">
+                          <p id={ids.limpiada} className="text-sm text-slate-700">
                             Se han quitado caracteres invisibles que el servidor no acepta.
                           </p>
                         )}
                         {enCorreccion.error && (
-                          <p id={ids.error} className="text-xs font-medium text-red-700">
+                          <p id={ids.error} className="text-sm font-medium text-red-700">
                             {enCorreccion.error}
                           </p>
                         )}
                         {/* Siempre montado: un fallo que se repite se vuelve a anunciar */}
-                        <div role="alert" className="text-xs font-medium text-red-700">
+                        <div role="alert" className="text-sm font-medium text-red-700">
                           {enCorreccion.fallo && <p>{enCorreccion.fallo}</p>}
                         </div>
-                        <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          <button
-                            type="submit"
-                            disabled={enCorreccion.enviando}
-                            aria-label={`Guardar y reenviar ${cual}`}
-                            className="min-h-[44px] px-3 rounded-lg bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-60"
-                          >
+                        <span className="mt-1 flex flex-col gap-2">
+                          <Button type="submit" disabled={enCorreccion.enviando} aria-label={`Guardar y reenviar ${cual}`}>
                             Guardar y reenviar
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
+                            variant="neutral"
                             onClick={cancelarCorreccion}
                             aria-label={`Cancelar la corrección de ${cual}`}
-                            className="inline-flex min-h-[44px] items-center px-1 text-red-700 underline hover:text-red-900"
                           >
                             Cancelar
-                          </button>
+                          </Button>
                         </span>
                       </form>
                     )}
@@ -518,53 +557,26 @@ export default function InspectionPage() {
         {/* Encabezado del listado desde el principio, también mientras carga: es donde va
             el foco al entrar tras «Reintentar» (ProtectedRoute) */}
         {!seleccionada && (
-          <div className="mb-6">
+          <div className="mb-4">
             <h1
               ref={tituloPagina}
               tabIndex={-1}
-              className="text-2xl font-semibold text-slate-900 focus:outline-none"
+              className="text-2xl font-bold tracking-tight text-slate-900 focus:outline-hidden"
             >
               Mis inspecciones
             </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Selecciona una para comenzar
-            </p>
           </div>
         )}
         {loading && (
-          <p role="status" className="text-sm text-slate-500">Cargando inspecciones…</p>
+          <p role="status" className="text-[15px] text-slate-600">Cargando inspecciones…</p>
         )}
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-[15px] font-medium text-red-700">{error}</p>}
 
         {!loading && !error && (
           <>
             {/* ── Vista detalle de una inspección ── */}
             {seleccionada ? (
               <>
-                <div className="mb-6 flex items-start justify-between gap-4">
-                  <div>
-                    <h1
-                      ref={tituloPagina}
-                      tabIndex={-1}
-                      className="text-xl font-semibold text-slate-900 focus:outline-none"
-                    >
-                      {seleccionada.propiedad_nombre} · #{seleccionada.id}
-                    </h1>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Registra los daños encontrados durante el check-out
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      // Al volver, recarga para ver cambios hechos dentro del formulario.
-                      setSeleccionada(null);
-                      cargar();
-                    }}
-                    className="shrink-0 text-sm text-slate-500 hover:text-slate-800 font-medium transition"
-                  >
-                    <span aria-hidden="true">← </span>Volver
-                  </button>
-                </div>
                 <InspectionForm
                   key={seleccionada.id}
                   inspectionId={seleccionada.id}
@@ -580,35 +592,41 @@ export default function InspectionPage() {
               /* ── Lista de inspecciones activas (el encabezado va arriba) ── */
               <>
                 {activas.length === 0 ? (
-                  <p className="text-sm text-slate-500">
+                  <p className="text-[15px] text-slate-600">
                     No tienes inspecciones pendientes asignadas.
                   </p>
                 ) : (
                   // Cada tarjeta abre el formulario de captura para esa inspección.
-                  <ul className="space-y-3">
+                  <ul className="space-y-3 pb-8">
                     {activas.map((insp) => (
                       <li key={insp.id}>
                         <button
+                          type="button"
+                          ref={(el) => {
+                            if (el) cards.current.set(insp.id, el);
+                            else cards.current.delete(insp.id);
+                          }}
                           onClick={() => setSeleccionada(insp)}
-                          className="w-full text-left bg-white border border-slate-200 rounded-xl px-5 py-4 shadow-sm hover:border-blue-400 hover:shadow-md transition group"
+                          className={`min-h-20 w-full rounded-xl border border-slate-300 bg-white p-4 text-left transition hover:border-brand-600 ${FOCUS_RING}`}
                         >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="font-medium text-slate-800 truncate group-hover:text-blue-600 transition">
+                          <div className="flex items-center gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[17px] leading-snug font-semibold text-slate-900 [overflow-wrap:anywhere]">
                                 {insp.propiedad_nombre}
                               </p>
-                              <p className="text-xs text-slate-600 mt-0.5">
+                              <p className="mt-0.5 text-[15px] text-slate-600">
                                 #{insp.id} ·{" "}
                                 {new Date(
                                   insp.fecha_creacion,
-                                ).toLocaleDateString("es-ES")}
+                                ).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}
                               </p>
                             </div>
                             <span
-                              className={`shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ring-1 ${ESTADO_BADGE[insp.estado]}`}
+                              className={`shrink-0 rounded-md px-2.5 py-1 text-[13px] font-semibold ${ESTADO_BADGE[insp.estado]}`}
                             >
                               {ESTADO_LABEL[insp.estado]}
                             </span>
+                            <Icon name="next" className="size-5 text-slate-500" />
                           </div>
                         </button>
                       </li>
