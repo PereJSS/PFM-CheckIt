@@ -654,7 +654,7 @@ def _report_number(inspeccion):
 
 def build_story(inspeccion, s):
     """Contenido del acta: resumen para cualquiera, checklist, fotos y anexo técnico."""
-    evidencias = list(inspeccion.evidencias.select_related('punto__estancia'))
+    evidencias = list(inspeccion.evidencias.select_related('punto__estancia').order_by('pk'))
     numeros = {ev.pk: numero for numero, ev in enumerate(evidencias, start=1)}
 
     # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella

@@ -7,6 +7,7 @@ import tempfile
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 from PIL import Image as PILImage
@@ -126,6 +127,18 @@ class ReportContentTest(_WithInspection, TestCase):
         text = _text(self._story())
         self.assertIn(f'n.º 1\nid {first.pk}\n{"a" * 64}', text)
         self.assertIn(f'n.º 2\nid {second.pk}\n{"b" * 64}', text)
+
+    def test_photos_are_numbered_in_the_order_they_were_registered(self):
+        # Sin ORDER BY, PostgreSQL puede devolverlas en otro orden; SQLite, solo si se le pide
+        photos = [self._photo(), self._photo(), self._photo()]
+        Evidencia.objects.filter(pk=photos[0].pk).update(descripcion='tocada')
+        with connection.cursor() as cursor:
+            if connection.vendor == 'sqlite':
+                cursor.execute('PRAGMA reverse_unordered_selects = ON')
+                self.addCleanup(lambda: connection.cursor().execute('PRAGMA reverse_unordered_selects = OFF'))
+        text = _text(self._story())
+        for number, photo in enumerate(photos, start=1):
+            self.assertIn(f'n.º {number}\nid {photo.pk}\n', text)
 
     def test_says_where_and_with_which_key_to_verify(self):
         self._photo()
