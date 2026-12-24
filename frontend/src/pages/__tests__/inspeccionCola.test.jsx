@@ -22,6 +22,8 @@ vi.mock("../../services/offline", () => ({
   reintentarEvidencia: vi.fn(),
   syncPendingMarcas: vi.fn(),
   keepOnlyChecklists: vi.fn().mockResolvedValue(undefined),
+  getQueueCounts: vi.fn().mockResolvedValue({ photos: 0, marks: 0, rejected: 0 }),
+  suscribirColaFotos: vi.fn(() => () => {}),
   EVENTO_BD_BLOQUEADA: "checkit-bd-bloqueada",
 }));
 // El formulario se sustituye por uno que solo «guarda una foto»
@@ -41,6 +43,8 @@ const sinNada = { total: 0, syncedCount: 0, failedCount: 0, rejected: [] };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 0, rejected: 0 });
+  offline.suscribirColaFotos.mockReturnValue(() => {});
   offline.syncPendingEvidences.mockResolvedValue(sinNada);
   offline.syncPendingMarcas.mockResolvedValue(sinNada);
   offline.getRejectedEvidences.mockResolvedValue([]);
@@ -159,5 +163,40 @@ describe("InspectionPage: encabezado mientras carga", () => {
     render(<InspectionPage />);
     await userEvent.click(await screen.findByRole("button", { name: /#9/ }));
     expect(document.title).toBe("Inspección · #9 · CheckIt");
+  });
+});
+
+describe("InspectionPage: estado de la subida siempre visible", () => {
+  it("está en el listado y dentro de una inspección", async () => {
+    render(<InspectionPage />);
+    expect(await screen.findByText("Todo subido")).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: /Piso Centro/ }));
+    expect(screen.getByText("Todo subido")).toBeTruthy();
+  });
+
+  it("se vuelve a leer al terminar de sincronizar las marcas", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    let finish;
+    offline.syncPendingMarcas.mockReturnValue(new Promise((r) => (finish = r)));
+    offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 1, rejected: 0 });
+    render(<InspectionPage />);
+    expect(await screen.findByText("1 marca por subir")).toBeTruthy();
+    offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 0, rejected: 0 });
+    finish({ ...sinNada, total: 1, syncedCount: 1 });
+    expect(await screen.findByText("Todo subido")).toBeTruthy();
+  });
+});
+
+describe("InspectionPage: foco al abrir una inspección y al volver", () => {
+  it("al abrir va al título; al volver, a la tarjeta de esa inspección; al cargar no se mueve", async () => {
+    render(<InspectionPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /Piso Centro/ }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: /Piso Centro #5/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Volver/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Piso Centro/ }));
+    cleanup();
+    render(<InspectionPage />);
+    await screen.findByRole("button", { name: /Piso Centro/ });
+    expect(document.activeElement).toBe(document.body);
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ChecklistFlow from "../ChecklistFlow";
 
@@ -20,10 +21,21 @@ const checklist = {
   ],
 };
 
+// La estancia abierta la lleva el formulario, que pone el botón de volver en su barra
+function Harness(props) {
+  const [roomId, setRoomId] = useState(null);
+  return (
+    <>
+      <ChecklistFlow roomId={roomId} onRoomChange={setRoomId} {...props} />
+      {roomId !== null && <button onClick={() => setRoomId(null)}>Estancias</button>}
+    </>
+  );
+}
+
 const pintar = (props = {}) => {
   const onMarcar = vi.fn();
   const onFoto = vi.fn();
-  render(<ChecklistFlow checklist={checklist} fotosPendientes={{}} onMarcar={onMarcar} onFoto={onFoto} {...props} />);
+  render(<Harness checklist={checklist} fotosPendientes={{}} onMarcar={onMarcar} onFoto={onFoto} {...props} />);
   return { onMarcar, onFoto };
 };
 
@@ -139,6 +151,8 @@ describe("ChecklistFlow", () => {
     expect(onFoto).toHaveBeenCalledWith(checklist.estancias[1].puntos[0], "Baño");
     await userEvent.click(screen.getByRole("button", { name: /Estancias/ }));
     expect(screen.getByRole("button", { name: /Cocina/ })).toBeTruthy();
+    // El foco vuelve a la estancia que se dejó
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Baño/ }));
   });
 
   it("deshabilitado no deja marcar", async () => {

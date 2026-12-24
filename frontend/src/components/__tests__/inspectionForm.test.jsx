@@ -24,6 +24,7 @@ const { default: api } = await import("../../services/api");
 const offline = await import("../../services/offline");
 const { saveEvidenceOffline } = offline;
 const { procesarFoto } = await import("../../services/procesarFoto");
+const { getWorkInProgress } = await import("../../services/workInProgress");
 const { default: InspectionForm } = await import("../inspectionForm");
 
 const irAlPaso2 = (props = {}) => {
@@ -43,6 +44,8 @@ const SIN_CHECKLIST = { data: { tiene_checklist: false } };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.confirm = vi.fn(() => true);
+  api.patch.mockReset();
   api.get.mockResolvedValue(SIN_CHECKLIST);
   offline.getPendingEvidencesByInspection.mockResolvedValue([]);
   offline.saveEvidenceOffline.mockResolvedValue(undefined);
@@ -407,6 +410,7 @@ describe("InspectionForm con checklist", () => {
   it("las marcas guardadas en el móvil también impiden finalizar", async () => {
     offline.getMarcasPendientes.mockResolvedValue([{ inspectionId: 5, puntoId: 10 }]);
     render(<InspectionForm inspectionId={5} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(false));
     await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
     expect(await screen.findByText(/pendientes de sincronizar/)).toBeTruthy();
     expect(api.patch).not.toHaveBeenCalled();
@@ -458,3 +462,188 @@ describe("InspectionForm: carga y orden de las marcas", () => {
   });
 });
 
+
+describe("InspectionForm: una sola tarea en pantalla y la acción en la barra", () => {
+  it("dentro de una estancia solo está la estancia; al volver, el foco va a su botón", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    await abrirCocina();
+    expect(screen.queryByRole("heading", { name: "Otras fotos" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finalizar inspección" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Volver a estancias" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Cocina, 0 de 2/ }));
+    expect(screen.getByRole("button", { name: "Finalizar inspección" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Otras fotos" })).toBeTruthy();
+  });
+
+  it("al registrar un daño el foco va a su título y el checklist se aparta hasta terminar", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    render(<InspectionForm inspectionId={5} />);
+    await screen.findByText(/Checklist · Vivienda/);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Salón" } });
+    await userEvent.click(screen.getByRole("button", { name: /Registrar daño en Salón/ }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Daño en Salón" }));
+    expect(screen.queryByRole("button", { name: /Cocina, 0 de 2/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Elegir otra estancia" }));
+    expect(screen.getByRole("button", { name: /Cocina, 0 de 2/ })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("combobox"));
+  });
+
+  it("tras la primera foto, el botón ofrece hacer otra", async () => {
+    irAlPaso2();
+    expect(screen.getByRole("button", { name: "Abrir cámara" })).toBeTruthy();
+    subirFoto();
+    expect(await screen.findByRole("button", { name: "Hacer otra foto" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Elegir otra estancia" })).toBeNull();
+  });
+
+  it("cuenta como trabajo en curso la marca que aún no ha contestado el servidor y la foto que se prepara", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    let answer;
+    api.patch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await abrirCocina();
+    expect(getWorkInProgress()).toBe(0);
+    await userEvent.click(mark(/^OK —/));
+    expect(getWorkInProgress()).toBe(1);
+    answer({ data: { aplicado: true, punto: { ...CHECKLIST.estancias[0].puntos[0], resultado: "OK" } } });
+    await waitFor(() => expect(getWorkInProgress()).toBe(0));
+
+    let prepared;
+    procesarFoto.mockReturnValueOnce(new Promise((resolve) => (prepared = resolve)));
+    await userEvent.click(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /Añadir foto/ }));
+    fireEvent.change(await screen.findByLabelText("Seleccionar archivo"), {
+      target: { files: [new File(["x"], "f.jpg", { type: "image/jpeg" })] },
+    });
+    await waitFor(() => expect(getWorkInProgress()).toBe(1));
+    prepared({ hash: "a".repeat(64), miniatura: MINI });
+    await waitFor(() => expect(getWorkInProgress()).toBe(0));
+  });
+});
+
+const mark = (name) => within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name });
+
+describe("InspectionForm: finalizar no se puede hacer sin querer", () => {
+  it("pide confirmación y, si se cancela, no toca el servidor", async () => {
+    window.confirm.mockReturnValue(false);
+    render(<InspectionForm inspectionId={5} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    await waitFor(() => expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/no podrás añadir más fotos/)));
+    expect(api.patch).not.toHaveBeenCalled();
+
+    window.confirm.mockReturnValue(true);
+    api.patch.mockRejectedValue(new Error("sin red"));
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/inspecciones/5/", { estado: "COMPLETADA" }));
+  });
+
+  it("el botón que se acaba de pulsar no se convierte en «Finalizar»", async () => {
+    irAlPaso2();
+    const pressed = screen.getByRole("button", { name: "Elegir otra estancia" });
+    await userEvent.click(pressed);
+    expect(screen.getByRole("button", { name: "Finalizar inspección" })).not.toBe(pressed);
+  });
+
+  it("mientras carga el checklist no deja finalizar", async () => {
+    let load;
+    api.get.mockReturnValue(new Promise((resolve) => (load = resolve)));
+    render(<InspectionForm inspectionId={5} />);
+    expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(true);
+    load(SIN_CHECKLIST);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(false));
+  });
+});
+
+describe("InspectionForm: nota y marca seguidas", () => {
+  const note = () => within(screen.getByRole("group", { name: "Encimera" })).getByLabelText(/Nota/);
+
+  it("al salir de la nota el punto no se vuelve a crear: el toque siguiente llega y el foco no se pierde", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    api.patch.mockReturnValue(new Promise(() => {}));
+    await abrirCocina();
+    const danger = mark(/^Daño —/);
+    await userEvent.type(note(), "Quemadura");
+    await userEvent.tab();
+    expect(danger.isConnected).toBe(true);
+    expect(mark(/^Daño —/)).toBe(danger);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("si la nota aún no ha llegado, la marca siguiente la lleva también: el servidor descarta la más antigua", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    api.patch.mockReturnValue(new Promise(() => {}));
+    await abrirCocina();
+    fireEvent.change(note(), { target: { value: "Quemadura" } });
+    fireEvent.blur(note());
+    await userEvent.click(mark(/^Daño —/));
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch.mock.calls[1][1]).toMatchObject({ nota: "Quemadura", resultado: "DANO" });
+  });
+
+  it("si el servidor rechaza las dos, se deshacen las dos", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    const rejections = [];
+    api.patch.mockImplementation(() => new Promise((_, reject) => rejections.push(reject)));
+    await abrirCocina();
+    fireEvent.change(note(), { target: { value: "Quemadura" } });
+    fireEvent.blur(note());
+    await userEvent.click(mark(/^Daño —/));
+    const error = { response: { status: 409, data: { error: "Ya está completada." } } };
+    rejections.forEach((reject) => reject(error));
+    expect(await screen.findByText(/Ya está completada/)).toBeTruthy();
+    expect(note().value).toBe("");
+    expect(mark(/^Daño —/).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("si la nota se guardó y solo se rechaza el resultado, la nota se queda", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    const requests = [];
+    api.patch.mockImplementation(() => new Promise((resolve, reject) => requests.push({ resolve, reject })));
+    await abrirCocina();
+    fireEvent.change(note(), { target: { value: "Quemadura" } });
+    fireEvent.blur(note());
+    await userEvent.click(mark(/^Daño —/));
+    requests[0].resolve({ data: { aplicado: true, punto: { ...CHECKLIST.estancias[0].puntos[0], nota: "Quemadura" } } });
+    await waitFor(() => expect(offline.quitarMarcaOffline).toHaveBeenCalled());
+    requests[1].reject({ response: { status: 409, data: { error: "Ya está completada." } } });
+    expect(await screen.findByText(/Ya está completada/)).toBeTruthy();
+    expect(note().value).toBe("Quemadura");
+    expect(mark(/^Daño —/).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("con una marca en camino no se puede finalizar: llegaría tarde y se perdería", async () => {
+    api.get.mockResolvedValue(conChecklist({ 10: { resultado: "OK" }, 11: { resultado: "NO_APLICA" } }));
+    api.patch.mockReturnValue(new Promise(() => {}));
+    render(<InspectionForm inspectionId={5} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Cocina, 2 de 2/ }));
+    fireEvent.change(note(), { target: { value: "Quemadura" } });
+    fireEvent.blur(note());
+    await userEvent.click(screen.getByRole("button", { name: "Volver a estancias" }));
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    expect(await screen.findByText(/Todavía se está guardando una marca/)).toBeTruthy();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("InspectionForm: avisos de la barra", () => {
+  it("un aviso repetido se vuelve a pintar para que se anuncie otra vez", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    render(<InspectionForm inspectionId={5} />);
+    await screen.findByText(/Checklist · Vivienda/);
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    const first = await screen.findByText(/Faltan puntos del checklist/);
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    expect(screen.getByText(/Faltan puntos del checklist/).closest('[role="alert"]')).toBeTruthy();
+  });
+
+  it("al entrar en una estancia se va el aviso anterior", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    render(<InspectionForm inspectionId={5} />);
+    await screen.findByText(/Checklist · Vivienda/);
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    await screen.findByText(/Faltan puntos del checklist/);
+    await userEvent.click(screen.getByRole("button", { name: /Cocina, 0 de 2/ }));
+    expect(screen.queryByText(/Faltan puntos del checklist/)).toBeNull();
+  });
+});

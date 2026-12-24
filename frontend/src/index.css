@@ -1,18 +1,43 @@
 @import "tailwindcss";
 
 @theme {
-  --color-brand-50: #f0f4ff;
-  --color-brand-100: #e0eaff;
+  /* Los mismos azules que la landing */
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
   --color-brand-600: #2563eb;
   --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
   --color-brand-900: #1e3a5f;
 
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", system-ui, -apple-system, sans-serif;
+}
+
+/* Servida desde la propia web: la CSP no deja cargarla de fuera y así no se da la IP de nadie
+   a un tercero. Solo el juego latino, que cubre el español. Licencia en assets/fonts */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+/* App del operario: la cabecera y la barra de acciones van pegadas a los bordes; así no tapan
+   el control que recibe el foco (WCAG 2.4.11) */
+@media (min-height: 30rem) {
+  html:has([data-operator-app]) {
+    scroll-padding-block: 8rem 10rem;
+  }
+  /* Con un aviso, la barra ocupa más */
+  html:has([data-action-bar] p) {
+    scroll-padding-bottom: 17rem;
+  }
 }
 
 body {
   margin: 0;
-  background: #f8fafc;
+  background: #f6f9fc;
   color: #1e293b;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
