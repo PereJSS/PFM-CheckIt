@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../services/offline", () => ({ getQueueCounts: vi.fn(), suscribirColaFotos: vi.fn() }));
@@ -52,7 +53,7 @@ describe("SyncStatusBar", () => {
     [{ photos: 2, marks: 3 }, "2 fotos y 3 marcas por subir"],
     [{ rejected: 1 }, "1 foto rechazada: revísala"],
     [{ rejected: 2 }, "2 fotos rechazadas: revísalas"],
-    [{ photos: 1, rejected: 2 }, "1 foto por subir · 2 rechazadas"],
+    [{ photos: 1, rejected: 2 }, "1 foto por subir · 2 rechazadas: revísalas"],
   ])("%o: «%s»", async (counts, text) => {
     offline.getQueueCounts.mockResolvedValue({ ...NONE, ...counts });
     render(<SyncStatusBar />);
@@ -76,7 +77,7 @@ describe("SyncStatusBar", () => {
     online = false;
     offline.getQueueCounts.mockResolvedValue({ ...NONE, rejected: 1 });
     render(<SyncStatusBar />);
-    expect(await screen.findByText("Sin conexión · 1 rechazada")).toBeTruthy();
+    expect(await screen.findByText("Sin conexión · 1 rechazada: revísala")).toBeTruthy();
   });
 
   it("sin red y sin nada pendiente lo dice", async () => {
@@ -151,5 +152,45 @@ describe("SyncStatusBar", () => {
     offline.getQueueCounts.mockRejectedValue(new Error("IndexedDB"));
     await act(async () => notifyQueue({ id: 1, estado: "pendiente" }));
     expect(screen.getByRole("status").textContent).toMatch(/No se pudo comprobar/);
+  });
+});
+
+describe("SyncStatusBar: ir a las fotos rechazadas", () => {
+  it.each([
+    [{ rejected: 1 }, "1 foto rechazada: revísala"],
+    [{ photos: 1, rejected: 2 }, "1 foto por subir · 2 rechazadas: revísalas"],
+    [{ marks: 1, rejected: 1 }, "1 marca por subir · 1 rechazada: revísala"],
+  ])("%o: al tocar la franja avisa a la pantalla", async (counts, name) => {
+    const onReviewRejected = vi.fn();
+    offline.getQueueCounts.mockResolvedValue({ ...NONE, ...counts });
+    render(<SyncStatusBar onReviewRejected={onReviewRejected} />);
+    await userEvent.click(await screen.findByRole("button", { name }));
+    expect(onReviewRejected).toHaveBeenCalledTimes(1);
+  });
+
+  it("también sin red, y el botón es el mismo: no se pierde el foco", async () => {
+    offline.getQueueCounts.mockResolvedValue({ ...NONE, rejected: 1 });
+    render(<SyncStatusBar onReviewRejected={vi.fn()} />);
+    const button = await screen.findByRole("button");
+    button.focus();
+    await setOnline(false);
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Sin conexión · 1 rechazada: revísala");
+  });
+
+  it("sin rechazadas no hay nada que tocar", async () => {
+    offline.getQueueCounts.mockResolvedValue({ ...NONE, photos: 1 });
+    render(<SyncStatusBar onReviewRejected={vi.fn()} />);
+    await screen.findByText("1 foto por subir");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("si no se puede leer el móvil, no ofrece revisarlas", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    offline.getQueueCounts.mockResolvedValueOnce({ ...NONE, rejected: 1 }).mockRejectedValue(new Error("IndexedDB"));
+    render(<SyncStatusBar onReviewRejected={vi.fn()} />);
+    await screen.findByRole("button");
+    await act(async () => notifyQueue({ estado: "subida" }));
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
