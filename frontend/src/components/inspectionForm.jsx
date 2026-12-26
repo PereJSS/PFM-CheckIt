@@ -453,7 +453,8 @@ function AvisoEstado({ status }) {
 
 // ── Formulario principal ───────────────────────────────────────────────────
 // onFotoGuardada: la página pide al subidor que suba la foto recién guardada en la cola
-export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuardada }) {
+// onCompleted: el servidor ya ha cerrado la inspección
+export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuardada, onCompleted }) {
   // Estado del flujo en 2 pasos: elegir estancia y registrar evidencia.
   const [step, setStep] = useState(1);
   const [estanciaElegida, setRoom] = useState("");
@@ -474,6 +475,8 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
     putStatus(next && { ...next, number: statusNumber.current });
   };
   const [cameraOpen, setCameraOpen] = useState(false);
+  // La cámara abierta ya dice cómo ha ido cada foto: estos esperan a que se cierre
+  const setPhotoStatus = (next) => setStatus({ ...next, fromPhoto: true });
   // Input oculto para abrir cámara nativa en móvil.
   const fileInputRef = useRef(null);
   // Checklist de la inspección (#19): null mientras carga; sin checklist, el flujo de siempre
@@ -688,7 +691,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       return false;
     }
 
-    setStatus({ type: "loading", text: "Preparando la foto…" });
+    setPhotoStatus({ type: "loading", text: "Preparando la foto…" });
     // Solo esto decide si la foto está guardada: lo de después no puede decir lo
     // contrario (el operario la repetiría y saldría dos veces en el acta)
     let registro;
@@ -714,7 +717,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       id = await saveEvidenceOffline(registro);
     } catch (e) {
       console.error("No se pudo guardar la foto en el móvil", e);
-      setStatus({
+      setPhotoStatus({
         type: "error",
         text: "No se ha podido guardar la foto en el móvil. Inténtalo de nuevo.",
       });
@@ -728,7 +731,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
     } catch (e) {
       console.error("No se pudo añadir la foto a la tira", e);
     }
-    setStatus({
+    setPhotoStatus({
       type: "info",
       text: navigator.onLine
         ? `Foto guardada (${guardadas.current} en esta visita): se sube en segundo plano. Aparecerá en el acta cuando se suba.`
@@ -848,7 +851,6 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
       await api.patch(`/inspecciones/${inspectionId}/`, {
         estado: "COMPLETADA",
       });
-      window.location.replace("/operario");
     } catch (error) {
       const faltasServidor = error?.response?.status === 409 ? error.response.data?.faltas : null;
       setStatus({
@@ -859,7 +861,9 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
             ? `No se ha podido finalizar: ${motivoDelRechazo(error, "la petición")}`
             : "Error al finalizar la inspección. Inténtalo de nuevo.",
       });
+      return;
     }
+    onCompleted?.();
   };
 
   const hasChecklist = Boolean(checklist?.tiene_checklist);
@@ -1053,7 +1057,7 @@ export default function InspectionForm({ inspectionId, recarga = 0, onFotoGuarda
 
       <ActionBar>
         {/* Los avisos van en la barra: se ven aunque el checklist sea largo */}
-        <AvisoEstado status={status} />
+        <AvisoEstado status={cameraOpen && status?.fromPhoto ? null : status} />
         {inChecklistRoom ? (
           <Button variant="secondary" size="lg" key="rooms" onClick={() => changeChecklistRoom(null)}>
             Volver a estancias

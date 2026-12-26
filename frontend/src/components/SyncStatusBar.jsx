@@ -19,21 +19,22 @@ function describe({ counts, failed, online, busy }) {
   const queued = [photos > 0 && plural(photos, "foto", "fotos"), marks > 0 && plural(marks, "marca", "marcas")]
     .filter(Boolean)
     .join(" y ");
-  const rejectedShort = rejected > 0 && plural(rejected, "rechazada", "rechazadas");
+  // Siempre la última: la franja es entonces un botón, y dice para qué
+  const review = rejected === 1 ? ": revísala" : ": revísalas";
+  const rejectedShort = rejected > 0 && plural(rejected, "rechazada", "rechazadas") + review;
   if (!online) {
-    const parts = [queued && `${queued} en el móvil`, rejectedShort, busy && "guardando…"].filter(Boolean);
+    const parts = [queued && `${queued} en el móvil`, busy && "guardando…", rejectedShort].filter(Boolean);
     return ["offline", ["Sin conexión", ...(parts.length ? parts : ["nada pendiente de subir"])].join(" · ")];
   }
   if (queued) return ["pending", [`${queued} por subir`, rejectedShort].filter(Boolean).join(" · ")];
   if (busy) return ["pending", ["Guardando…", rejectedShort].filter(Boolean).join(" · ")];
-  if (rejected > 0) {
-    return ["problem", rejected === 1 ? "1 foto rechazada: revísala" : `${rejected} fotos rechazadas: revísalas`];
-  }
+  if (rejected > 0) return ["problem", plural(rejected, "foto rechazada", "fotos rechazadas") + review];
   return ["ok", "Todo subido"];
 }
 
 // Franja bajo la cabecera del operario: siempre dice si su trabajo ya está en el servidor.
-export default function SyncStatusBar({ refreshKey }) {
+// Con fotos rechazadas es un botón: `onReviewRejected` lleva a ellas.
+export default function SyncStatusBar({ refreshKey, onReviewRejected }) {
   const status = useSyncStatus(refreshKey);
   const [tone, text] = describe(status);
   // Al lector de pantalla se le anuncia la red y el fallo de lectura: cada foto y cada marca
@@ -50,14 +51,28 @@ export default function SyncStatusBar({ refreshKey }) {
     };
   }, []);
   const { icon, className } = TONES[tone];
+  const hasRejected = !status.failed && status.counts?.rejected > 0;
+  const content = (
+    <>
+      {icon && <Icon name={icon} />}
+      {/* En su propio elemento: el texto cambia sin arrastrar el icono */}
+      <span>{text}</span>
+    </>
+  );
 
   return (
     <div className={`border-y px-4 py-2 text-sm font-semibold ${className}`}>
-      <p className="mx-auto flex max-w-lg items-center gap-2">
-        {icon && <Icon name={icon} />}
-        {/* En su propio elemento: el texto cambia sin arrastrar el icono */}
-        <span>{text}</span>
-      </p>
+      {hasRejected ? (
+        <button
+          type="button"
+          onClick={onReviewRejected}
+          className="mx-auto -my-2 flex w-full max-w-lg items-center gap-2 rounded-lg py-2 text-left underline underline-offset-4 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current"
+        >
+          {content}
+        </button>
+      ) : (
+        <p className="mx-auto flex max-w-lg items-center gap-2">{content}</p>
+      )}
       <p role="status" className="sr-only">
         {status.failed ? text : announcement}
       </p>

@@ -97,6 +97,8 @@ export default function InspectionPage() {
   const refreshMarks = () => setMarksVersion((n) => n + 1);
   // Cambia con cada resumen de subida: el mismo texto dos veces se vuelve a anunciar
   const [syncInfoKey, setSyncInfoKey] = useState(0);
+  // Última inspección finalizada: se dice en el listado hasta que se abre otra
+  const [finished, setFinished] = useState(null);
   // Fotos guardadas en el móvil que el servidor rechazó (no se reintentan solas)
   const [rechazadas, setRechazadas] = useState([]);
   // Corregir la descripción de una rechazada (p. ej. por caracteres invisibles) y
@@ -152,16 +154,37 @@ export default function InspectionPage() {
   };
 
   // Carga el listado de inspecciones asignadas al operario autenticado.
-  const cargar = () =>
-    api
+  // Solo vale la última petición: una anterior puede traer una que ya se ha finalizado
+  const lastLoad = useRef(0);
+  const cargar = () => {
+    const mine = ++lastLoad.current;
+    return api
       .get("/inspecciones/")
       .then((res) => {
+        if (mine !== lastLoad.current) return;
+        setError(null);
         setInspecciones(res.data);
         // Las terminadas o reasignadas ya no necesitan su copia en el móvil
         pruneChecklists(res.data.filter(isActive).map((i) => i.id));
       })
-      .catch(() => setError("No se pudieron cargar las inspecciones."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (mine === lastLoad.current) setError("No se pudieron cargar las inspecciones.");
+      })
+      .finally(() => {
+        if (mine === lastLoad.current) setLoading(false);
+      });
+  };
+
+  // El servidor ya la ha cerrado. Sin recargar la página: se perdería el aviso
+  const handleCompleted = (done) => {
+    setFinished(done);
+    // Si ya se había vuelto al listado, su tarjeta desaparece con el foco puesto
+    if (document.activeElement === cards.current.get(done.id)) tituloPagina.current?.focus();
+    setInspecciones((list) => list.filter((i) => i.id !== done.id));
+    // El operario pudo volver al listado y abrir otra mientras se cerraba esta
+    setSeleccionada((current) => (current?.id === done.id ? null : current));
+    cargar();
+  };
 
   // Si hay conexión, sube las fotos guardadas en el móvil
   // Marcas del checklist hechas sin red; las que el servidor rechaza se avisan todas
@@ -247,6 +270,30 @@ export default function InspectionPage() {
       tituloRechazadas.current?.focus();
     }
   };
+
+  // Desde la franja de estado. Si no se habían podido leer, se vuelven a leer
+  const reviewPending = useRef(false);
+  const showRejected = () => {
+    reviewPending.current = false;
+    tituloRechazadas.current.focus({ preventScroll: true });
+    // `focus` solo acerca el título al borde: arriba del todo se ve también la foto
+    tituloRechazadas.current.scrollIntoView?.({ block: "start" });
+  };
+  const reviewRejected = async () => {
+    if (tituloRechazadas.current) {
+      showRejected();
+      return;
+    }
+    reviewPending.current = true;
+    setAvisoLocal(null); // si vuelve a fallar, se anuncia otra vez
+    const lista = await cargarRechazadas();
+    // Sin nada que enseñar, el foco no debe saltar cuando aparezca una más tarde
+    if (!lista?.length) reviewPending.current = false;
+  };
+  // El aviso no está pintado hasta después de leerlas
+  useEffect(() => {
+    if (reviewPending.current && tituloRechazadas.current) showRejected();
+  }, [rechazadas]);
 
   const descartar = async (r) => {
     const confirmado = window.confirm(
@@ -416,7 +463,7 @@ export default function InspectionPage() {
             </>
           )}
         </div>
-        <SyncStatusBar refreshKey={marksVersion} />
+        <SyncStatusBar refreshKey={marksVersion} onReviewRejected={reviewRejected} />
       </header>
 
       <main className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 pt-5">
@@ -441,7 +488,8 @@ export default function InspectionPage() {
                 id="titulo-rechazadas"
                 ref={tituloRechazadas}
                 tabIndex={-1}
-                className="text-[17px] leading-snug font-bold text-red-800 focus:outline-hidden"
+                // Bajo la cabecera pegada
+                className="scroll-mt-32 text-[17px] leading-snug font-bold text-red-800 focus:outline-hidden"
               >
                 El servidor no aceptó{" "}
                 {rechazadas.length === 1
@@ -561,18 +609,30 @@ export default function InspectionPage() {
             <h1
               ref={tituloPagina}
               tabIndex={-1}
-              className="text-2xl font-bold tracking-tight text-slate-900 focus:outline-hidden"
+              className="scroll-mt-32 text-2xl font-bold tracking-tight text-slate-900 focus:outline-hidden"
             >
               Mis inspecciones
             </h1>
           </div>
         )}
+        {/* Bajo el título, que recibe el foco: más arriba podría quedar fuera de la vista */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {finished && (
+            <p className="mb-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-[15px] font-semibold text-emerald-900 [overflow-wrap:anywhere]">
+              <Icon name="check" className="mt-0.5 size-5" />
+              <span>
+                Inspección finalizada: {finished.propiedad_nombre || "sin nombre"} (#{finished.id}).
+              </span>
+            </p>
+          )}
+        </div>
         {loading && (
           <p role="status" className="text-[15px] text-slate-600">Cargando inspecciones…</p>
         )}
         {error && <p role="alert" className="text-[15px] font-medium text-red-700">{error}</p>}
 
-        {!loading && !error && (
+        {/* Un refresco que falla no esconde lo que ya se había cargado */}
+        {!loading && (!error || inspecciones.length > 0) && (
           <>
             {/* ── Vista detalle de una inspección ── */}
             {seleccionada ? (
@@ -581,6 +641,7 @@ export default function InspectionPage() {
                   key={seleccionada.id}
                   inspectionId={seleccionada.id}
                   recarga={recargas}
+                  onCompleted={() => handleCompleted(seleccionada)}
                   // Cada foto va a la cola: se sube en segundo plano, de una en una.
                   // Sin red espera al evento «online» o a volver a la app
                   onFotoGuardada={() => {
@@ -606,7 +667,10 @@ export default function InspectionPage() {
                             if (el) cards.current.set(insp.id, el);
                             else cards.current.delete(insp.id);
                           }}
-                          onClick={() => setSeleccionada(insp)}
+                          onClick={() => {
+                            setFinished(null);
+                            setSeleccionada(insp);
+                          }}
                           className={`min-h-20 w-full rounded-xl border border-slate-300 bg-white p-4 text-left transition hover:border-brand-600 ${FOCUS_RING}`}
                         >
                           <div className="flex items-center gap-3">

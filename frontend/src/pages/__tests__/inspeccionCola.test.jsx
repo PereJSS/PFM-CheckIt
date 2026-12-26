@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,12 +26,21 @@ vi.mock("../../services/offline", () => ({
   suscribirColaFotos: vi.fn(() => () => {}),
   EVENTO_BD_BLOQUEADA: "checkit-bd-bloqueada",
 }));
-// El formulario se sustituye por uno que solo «guarda una foto»
+// El formulario se sustituye por uno que solo «guarda una foto» o «termina»
+let answerLate;
 vi.mock("../../components/inspectionForm", () => ({
-  default: ({ onFotoGuardada }) => (
-    <button type="button" onClick={() => onFotoGuardada?.()}>
-      Guardar una foto
-    </button>
+  default: ({ onFotoGuardada, onCompleted }) => (
+    <>
+      <button type="button" onClick={() => onFotoGuardada?.()}>
+        Guardar una foto
+      </button>
+      <button type="button" onClick={() => onCompleted?.()}>
+        Terminar
+      </button>
+      <button type="button" onClick={() => (answerLate = onCompleted)}>
+        Terminar tarde
+      </button>
+    </>
   ),
 }));
 
@@ -43,6 +52,7 @@ const sinNada = { total: 0, syncedCount: 0, failedCount: 0, rejected: [] };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.get.mockReset().mockResolvedValue({ data: [{ id: 5, estado: "EN_PROGRESO", propiedad_nombre: "Piso Centro" }] });
   offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 0, rejected: 0 });
   offline.suscribirColaFotos.mockReturnValue(() => {});
   offline.syncPendingEvidences.mockResolvedValue(sinNada);
@@ -198,5 +208,166 @@ describe("InspectionPage: foco al abrir una inspección y al volver", () => {
     render(<InspectionPage />);
     await screen.findByRole("button", { name: /Piso Centro/ });
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("InspectionPage: al finalizar una inspección", () => {
+  const TWO = [
+    { id: 5, estado: "EN_PROGRESO", propiedad_nombre: "Piso Centro" },
+    { id: 6, estado: "PENDIENTE", propiedad_nombre: "Ático Mar" },
+  ];
+  const finish = async () => {
+    api.get.mockResolvedValueOnce({ data: TWO });
+    render(<InspectionPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /Piso Centro/ }));
+  };
+
+  it("vuelve al listado sin ella, lo dice y lleva el foco al título", async () => {
+    await finish();
+    api.get.mockReturnValueOnce(new Promise(() => {})); // el listado nuevo aún no ha llegado
+    await userEvent.click(screen.getByRole("button", { name: "Terminar" }));
+    const notice = screen.getByText("Inspección finalizada: Piso Centro (#5).");
+    expect(notice.closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Piso Centro/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Ático Mar/ })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" }));
+  });
+
+  it("una subida posterior no borra el aviso; abrir otra inspección sí", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await finish();
+    api.get.mockResolvedValue({ data: [TWO[1]] });
+    await userEvent.click(screen.getByRole("button", { name: "Terminar" }));
+    offline.syncPendingEvidences.mockResolvedValue({ ...sinNada, total: 1, syncedCount: 1 });
+    window.dispatchEvent(new Event("online"));
+    await screen.findByText("1 foto subida.");
+    expect(screen.getByText(/Inspección finalizada/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /Ático Mar/ }));
+    expect(screen.queryByText(/Inspección finalizada/)).toBeNull();
+  });
+
+  it("un listado pedido antes de finalizar no la devuelve a la lista", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await finish();
+    let answerOld;
+    api.get.mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)));
+    offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, syncedCount: 1 });
+    await userEvent.click(screen.getByRole("button", { name: "Guardar una foto" }));
+    await screen.findByText("1 foto subida.");
+    api.get.mockResolvedValueOnce({ data: [TWO[1]] });
+    await userEvent.click(screen.getByRole("button", { name: "Terminar" }));
+    await act(async () => answerOld({ data: TWO }));
+    expect(screen.queryByRole("button", { name: /Piso Centro/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Ático Mar/ })).toBeTruthy();
+  });
+
+  it("si mientras se cerraba se abrió otra, no la cierra", async () => {
+    await finish();
+    api.get.mockResolvedValue({ data: TWO });
+    await userEvent.click(screen.getByRole("button", { name: "Terminar tarde" }));
+    await userEvent.click(screen.getByRole("button", { name: /Volver/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Ático Mar/ }));
+    await act(async () => answerLate());
+    expect(screen.getByText("Inspección finalizada: Piso Centro (#5).")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: /Ático Mar/ })).toBeTruthy();
+  });
+
+  it("si el listado nuevo falla, lo dice sin esconder las que quedan, y se recupera", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await finish();
+    api.get.mockRejectedValueOnce(new Error("sin red"));
+    await userEvent.click(screen.getByRole("button", { name: "Terminar" }));
+    expect(await screen.findByText("No se pudieron cargar las inspecciones.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Ático Mar/ })).toBeTruthy();
+    api.get.mockResolvedValue({ data: [TWO[1]] });
+    offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, syncedCount: 1 });
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(screen.queryByText("No se pudieron cargar las inspecciones.")).toBeNull());
+  });
+
+  it("un listado anterior que falla tarde no da error", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await finish();
+    let failOld;
+    api.get.mockReturnValueOnce(new Promise((_, reject) => (failOld = reject)));
+    offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, syncedCount: 1 });
+    await userEvent.click(screen.getByRole("button", { name: "Guardar una foto" }));
+    await screen.findByText("1 foto subida.");
+    api.get.mockResolvedValueOnce({ data: [TWO[1]] });
+    await userEvent.click(screen.getByRole("button", { name: "Terminar" }));
+    await act(async () => failOld(new Error("tiempo agotado")));
+    expect(screen.queryByText("No se pudieron cargar las inspecciones.")).toBeNull();
+  });
+
+  it("si ya se había vuelto al listado, el foco pasa de su tarjeta al título", async () => {
+    await finish();
+    api.get.mockResolvedValue({ data: TWO });
+    await userEvent.click(screen.getByRole("button", { name: "Terminar tarde" }));
+    await userEvent.click(screen.getByRole("button", { name: /Volver/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Piso Centro/ }));
+    api.get.mockResolvedValue({ data: [TWO[1]] });
+    await act(async () => answerLate());
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Mis inspecciones" }));
+  });
+});
+
+describe("InspectionPage: primera carga del listado", () => {
+  it("si la adelanta otra, sigue cargando: no dice que no hay inspecciones", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    let answerFirst;
+    api.get
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockReturnValueOnce(new Promise(() => {}));
+    offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, syncedCount: 1 });
+    render(<InspectionPage />);
+    await screen.findByText("1 foto subida.");
+    await act(async () => answerFirst({ data: [] }));
+    expect(screen.getByText("Cargando inspecciones…")).toBeTruthy();
+    expect(screen.queryByText(/No tienes inspecciones/)).toBeNull();
+  });
+});
+
+describe("InspectionPage: de la franja a las fotos rechazadas", () => {
+  const REJECTED = { id: 3, inspectionId: 5, room: "Cocina", motivo: "La imagen está dañada.", rechazada: true };
+  beforeEach(() => {
+    offline.getQueueCounts.mockResolvedValue({ photos: 0, marks: 0, rejected: 1 });
+  });
+
+  it("al tocarla el foco va al aviso, también dentro de una inspección", async () => {
+    offline.getRejectedEvidences.mockResolvedValue([REJECTED]);
+    await abrirInspeccion();
+    await userEvent.click(await screen.findByRole("button", { name: "1 foto rechazada: revísala" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: /no aceptó una foto guardada/ })),
+    );
+  });
+
+  it("si la lista no se había podido leer, la vuelve a leer", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    offline.getRejectedEvidences.mockRejectedValueOnce(new Error("IndexedDB")).mockResolvedValue([REJECTED]);
+    render(<InspectionPage />);
+    await screen.findByText(/No se pudieron comprobar las fotos/);
+    await userEvent.click(await screen.findByRole("button", { name: "1 foto rechazada: revísala" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: /no aceptó una foto guardada/ })),
+    );
+  });
+
+  it("si tampoco se pueden leer, lo repite y no mueve el foco más tarde", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    offline.getRejectedEvidences.mockRejectedValue(new Error("IndexedDB"));
+    render(<InspectionPage />);
+    const first = await screen.findByText(/No se pudieron comprobar las fotos/);
+    const bar = await screen.findByRole("button", { name: "1 foto rechazada: revísala" });
+    await userEvent.click(bar);
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    await screen.findByText(/No se pudieron comprobar las fotos/);
+
+    offline.getRejectedEvidences.mockResolvedValue([REJECTED]);
+    offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, rejected: [{ id: 3 }] });
+    window.dispatchEvent(new Event("online"));
+    await screen.findByRole("heading", { name: /no aceptó una foto guardada/ });
+    expect(document.activeElement).toBe(bar);
   });
 });

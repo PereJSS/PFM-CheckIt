@@ -647,3 +647,70 @@ describe("InspectionForm: avisos de la barra", () => {
     expect(screen.queryByText(/Faltan puntos del checklist/)).toBeNull();
   });
 });
+
+describe("InspectionForm: al finalizar", () => {
+  it("avisa a la página cuando el servidor la da por cerrada, no antes", async () => {
+    const onCompleted = vi.fn();
+    let answer;
+    api.patch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    render(<InspectionForm inspectionId={5} onCompleted={onCompleted} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    await screen.findByText("Finalizando inspección…");
+    expect(onCompleted).not.toHaveBeenCalled();
+    answer({ data: {} });
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  });
+
+  it("si el servidor la rechaza, no avisa a la página", async () => {
+    const onCompleted = vi.fn();
+    api.patch.mockRejectedValue(new Error("sin red"));
+    render(<InspectionForm inspectionId={5} onCompleted={onCompleted} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finalizar inspección" }).disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Finalizar inspección" }));
+    expect(await screen.findByText(/Error al finalizar la inspección/)).toBeTruthy();
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+});
+
+describe("InspectionForm: avisos con la cámara del ordenador abierta", () => {
+  const pick = () =>
+    fireEvent.change(screen.getByLabelText("Seleccionar archivo"), {
+      target: { files: [new File(["x"], "f.jpg", { type: "image/jpeg" })] },
+    });
+  const openCamera = async () => {
+    irAlPaso2();
+    await userEvent.click(screen.getByRole("button", { name: /Abrir cámara/ }));
+  };
+
+  it("cada foto se anuncia una vez, en la cámara; al cerrarla sale el resumen", async () => {
+    await openCamera();
+    pick();
+    await screen.findByText("1 foto hecha");
+    expect(screen.queryByText(/Foto guardada/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Hecho, cerrar la cámara" }));
+    expect(screen.getByText(/Foto guardada \(1 en esta visita\)/)).toBeTruthy();
+  });
+
+  it("si no se guarda, lo dice solo la cámara", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    offline.saveEvidenceOffline.mockRejectedValue(new Error("QuotaExceededError"));
+    await openCamera();
+    pick();
+    await screen.findByText(/La última foto no se ha guardado/);
+    expect(screen.queryByText(/No se ha podido guardar la foto/)).toBeNull();
+  });
+
+  it("lo que no es de la foto se sigue anunciando: una marca rechazada", async () => {
+    api.get.mockResolvedValue(conChecklist());
+    let reject;
+    api.patch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    render(<InspectionForm inspectionId={5} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Cocina, 0 de 2/ }));
+    await userEvent.click(mark(/^OK —/));
+    await userEvent.click(within(screen.getByRole("group", { name: "Encimera" })).getByRole("button", { name: /Añadir foto/ }));
+    reject({ response: { status: 400, data: { error: "No válida." } } });
+    expect((await screen.findByText(/No se ha guardado la marca/)).closest('[role="alert"]')).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Cámara" })).toBeTruthy();
+  });
+});
