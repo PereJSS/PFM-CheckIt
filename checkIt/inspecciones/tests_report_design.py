@@ -13,6 +13,7 @@ from django.utils import timezone
 from PIL import Image as PILImage
 from reportlab.platypus import Image, KeepTogether, Paragraph, Table
 
+from core import images
 from propiedades.models import PlantillaChecklist, Propiedad
 
 from .models import Evidencia, Inspeccion, PuntoInspeccion
@@ -354,7 +355,7 @@ class ReportLayoutTest(_WithInspection, TestCase):
     def test_huge_photos_are_not_decoded(self):
         from unittest.mock import patch
         self._photo()
-        with patch.object(pdf_generator, 'MAX_JPEG_PIXELS', 400 * 300 - 1):
+        with patch.object(images, 'MAX_JPEG_PIXELS', 400 * 300 - 1):
             text = _text(self._story())
         self.assertIn('demasiado grande', text)
         out = io.BytesIO()
@@ -369,7 +370,7 @@ class ReportLayoutTest(_WithInspection, TestCase):
         image = PILImage.new('RGB', (400, 300))
         image.save(out, 'MPO', save_all=True, append_images=[image])
         self._photo(out.getvalue())
-        with patch.object(pdf_generator, 'MAX_OTHER_PIXELS', 1):
+        with patch.object(images, 'MAX_OTHER_PIXELS', 1):
             self.assertNotIn('demasiado grande', _text(self._story()))
 
     def test_photos_reach_the_pdf_without_being_decoded_again(self):
@@ -388,7 +389,7 @@ class ReportLayoutTest(_WithInspection, TestCase):
         content = photo.jpeg
         self.assertNotIn(b'dato-privado', content)
         with PILImage.open(io.BytesIO(content)) as image:
-            self.assertLessEqual(max(image.size), pdf_generator.MAX_PHOTO_SIDE)
+            self.assertLessEqual(max(image.size), images.MAX_PHOTO_SIDE)
 
     def test_a_photo_made_to_waste_cpu_is_not_decoded(self):
         from core.tests_images import jpeg_with_repeated_scans

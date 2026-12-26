@@ -103,6 +103,7 @@ class BrandApiTest(TestCase):
         )
         cases = {
             'barridos repetidos': jpeg_with_repeated_scans(200),
+            'EXIF preparado para gastar memoria': image_bytes(exif=b'Exif\x00\x00II*\x00\x08\x00\x00\x00' + bytes(70_000)),
             'svg': svg, 'gif con extensión png': image_bytes(kind='GIF'), 'webp': image_bytes(kind='WEBP'),
             'rota': whole[:len(whole) // 2], 'vacía': b'', 'animada': animated.getvalue(),
             'transparente': image_bytes(mode='RGBA', color=(0, 0, 0, 0)),

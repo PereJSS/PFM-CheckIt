@@ -34,6 +34,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from typing import cast
 from users.permissions import es_admin
+from core.images import InvalidPhoto, PhotoTooLarge, UnknownPhotoFormat, check_photo
 from core.textos import motivo_texto_corto_no_valido, normalizar_texto_corto
 
 
@@ -87,6 +88,22 @@ def _validate_evidence_file(foto):
     if size > MAX_EVIDENCE_SIZE_BYTES:
         return "La imagen excede el tamaño máximo permitido (8 MB)."
 
+    return None
+
+
+def _photo_content_error(foto):
+    """Por qué el contenido de la foto no vale, o None. Le pone su tipo real, del que sale la
+    extensión, y deja el archivo al principio para guardarlo."""
+    data = foto.read()
+    foto.seek(0)
+    try:
+        foto.content_type = check_photo(data, foto.content_type.lower())
+    except PhotoTooLarge:
+        return "La imagen tiene demasiados píxeles. Repite la foto con menos resolución."
+    except UnknownPhotoFormat:
+        return "El archivo no es una foto JPG, PNG, WEBP o HEIC. Repite la foto."
+    except InvalidPhoto:
+        return "La imagen está dañada o incompleta. Repite la foto."
     return None
 
 
@@ -721,6 +738,11 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             return completada
         if _tope_de_fotos(inspeccion):
             return tope
+
+        # Después de reconocer el reenvío: una foto que ya está guardada no se rechaza ahora
+        content_error = _photo_content_error(foto)
+        if content_error:
+            return Response({"error": content_error}, status=status.HTTP_400_BAD_REQUEST)
 
         # La TSA se consulta antes del bloqueo para no retener la fila durante la llamada de red
         tsa_data = solicitar_sello_tiempo(hash_sha256)
