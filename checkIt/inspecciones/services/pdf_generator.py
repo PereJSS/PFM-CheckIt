@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape
 
 from django.conf import settings
 from django.utils.timezone import localtime, now as tz_now
-from PIL import Image as PILImage, ImageOps
+from PIL import Image as PILImage
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -32,7 +32,7 @@ from reportlab.platypus import (
 )
 from reportlab.platypus.doctemplate import LayoutError
 
-from core.images import has_too_many_scans
+from core.images import InvalidPhoto, PhotoTooLarge, load_photo
 
 from ..models import Inspeccion, caracter_prohibido_en_descripcion
 
@@ -351,13 +351,6 @@ def _horas_evidencia(ev):
     return '<br/>'.join(partes)
 
 
-# Decodificar una foto ocupa según sus píxeles, no según su archivo: una de 1 MB puede pedir
-# gigas. Un JPEG se abre ya reducido; PNG y WEBP, enteros
-MAX_JPEG_PIXELS = 60_000_000
-MAX_OTHER_PIXELS = 25_000_000
-MAX_PHOTO_SIDE = 1200
-
-
 class ReportPhoto(Flowable):
     """Foto JPEG del acta. El `Image` de ReportLab guarda cada foto descomprimida hasta cerrar
     el documento; desde un archivo .jpg copia sus bytes tal cual, sin decodificarla."""
@@ -398,22 +391,15 @@ def _photo_image(evidencia, s):
             '<b>Atención:</b> el archivo guardado no coincide con su huella: esta no es la foto que se registró.',
             s, 'warning',
         ))
-    if has_too_many_scans(datos.getvalue()):
-        return [aviso('formato no compatible'), *avisos]
     try:
-        with PILImage.open(datos, formats=('JPEG', 'PNG', 'WEBP')) as original:
-            limite = MAX_JPEG_PIXELS if original.format in ('JPEG', 'MPO') else MAX_OTHER_PIXELS
-            if original.width * original.height > limite:
-                return [aviso('demasiado grande'), *avisos]
-            original.draft('RGB', (MAX_PHOTO_SIDE, MAX_PHOTO_SIDE))
-            original.thumbnail((MAX_PHOTO_SIDE, MAX_PHOTO_SIDE))
-            copia = ImageOps.exif_transpose(original).convert('RGB')
-        copia.info.clear()
+        copia, _ = load_photo(datos.getvalue())
         salida = io.BytesIO()
         copia.save(salida, 'JPEG', quality=85)
         escala = min(PHOTO_W / copia.width, PHOTO_H / copia.height)
         return [ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala), *avisos]
-    except Exception:
+    except PhotoTooLarge:
+        return [aviso('demasiado grande'), *avisos]
+    except InvalidPhoto:
         logger.warning('Foto de la evidencia %s no compatible con el acta', evidencia.pk)
         return [aviso('formato no compatible'), *avisos]
 

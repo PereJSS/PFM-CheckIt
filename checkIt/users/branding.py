@@ -3,7 +3,7 @@ import io
 
 from PIL import Image, ImageOps
 
-from core.images import has_too_many_scans
+from core.images import has_oversized_exif, is_unsafe_jpeg
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
 # Lo que se guarda en la base de datos, ya procesado
@@ -26,7 +26,7 @@ def process_logo(upload):
     if upload.size > MAX_LOGO_BYTES:
         raise InvalidLogo('El logotipo no puede pesar más de 2 MB.')
     data = upload.read()
-    if has_too_many_scans(data):
+    if is_unsafe_jpeg(data):
         raise InvalidLogo(NOT_AN_IMAGE)
     try:
         with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as original:
@@ -35,6 +35,9 @@ def process_logo(upload):
             # MPO: un JPEG de móvil con otra imagen dentro; se usa la primera
             if original.format != 'MPO' and getattr(original, 'n_frames', 1) > 1:
                 raise InvalidLogo('El logotipo no puede ser una imagen animada.')
+            original.load()
+            if has_oversized_exif(original):
+                raise InvalidLogo(NOT_AN_IMAGE)
             image = ImageOps.exif_transpose(original)
             if image.mode.startswith('I'):
                 # Gris de 16 bits: Pillow no lo escala y saldría todo blanco

@@ -520,6 +520,8 @@ Cada token TSA, de foto o de manifiesto, se verifica antes de guardarlo: nonce, 
 
 El hash de cada foto lo calcula el servidor sobre los bytes que guarda. Si el cliente envía `hash_sha256` y no coincide, la subida se rechaza con `400`. Así, lo que se sella es siempre lo que queda guardado.
 
+Antes de sellarla, el servidor comprueba que la foto se puede abrir y que es un JPEG, PNG, WebP o HEIC. Responde `400` si está dañada, si no es de esos formatos o si pasa de 60 millones de píxeles (25 en PNG y WebP; menos si es un JPEG progresivo o tiene transparencia, que gastan más memoria): son los mismos límites con los que el acta la muestra. De un HEIC solo se mira la cabecera, y el acta no lo muestra; el original va en el paquete probatorio. La foto se guarda tal como llega, sin recodificarla, con la extensión de su formato real aunque el cliente declare otro.
+
 **Tres horas por foto** (#29). El sello marca la subida, no la captura, así que cada evidencia guarda tres horas distintas y el PDF y el paquete dicen quién da cada una:
 
 | Campo | Quién la da | Qué prueba |
