@@ -107,6 +107,64 @@ class PurgeOldEventsTest(BaseIntegracionTest):
             self.assertEqual(schedule[task.name], 3600.0)
 
 
+@patch('integraciones.tasks.procesar_evento_pms.apply_async')
+class PurgeDuringReopenTest(BaseIntegracionTest):
+    """La purga borra un evento en ERROR justo cuando se iba a reabrir."""
+
+    def _post(self):
+        return self._post_webhook(_checkout('evt-purga'))
+
+    def _old_error(self):
+        self._post()
+        WebhookEvent.objects.update(estado=Estado.ERROR, recibido=timezone.now() - timedelta(days=100))
+        return WebhookEvent.objects.get()
+
+    def _purge_before_reopening(self):
+        def purge_then_reopen(evento):
+            services.purge_old_events()
+            return services.reabrir_para_reproceso(evento)
+
+        return patch('integraciones.views.reabrir_para_reproceso', side_effect=purge_then_reopen)
+
+    def test_el_reenvio_se_registra_como_nuevo(self, delay):
+        old = self._old_error()
+        delay.reset_mock()
+        with self._purge_before_reopening():
+            response = self._post()
+        self.assertEqual(response.status_code, 202)
+        evento = WebhookEvent.objects.get()
+        self.assertNotEqual(evento.pk, old.pk)
+        self.assertEqual((response.data['id'], response.data['duplicado']), (evento.pk, False))
+        self.assertEqual((evento.owner, evento.estado), (self.admin, Estado.RECIBIDO))
+        self.assertEqual(evento.payload, {'data': {'property_id': 'LISTING-42'}})
+        delay.assert_called_once_with(args=[evento.pk], retry=False)
+
+    def test_si_otro_reenvio_ya_lo_registro_no_se_duplica(self, _delay):
+        self._old_error()
+        calls = []
+
+        def purge_and_resend(evento):
+            if not calls:
+                calls.append(evento.pk)
+                services.purge_old_events()
+                self.assertEqual(self._post().status_code, 202)
+            return services.reabrir_para_reproceso(evento)
+
+        with patch('integraciones.views.reabrir_para_reproceso', side_effect=purge_and_resend):
+            response = self._post()
+        self.assertEqual((response.status_code, response.data['duplicado']), (202, True))
+        self.assertEqual(response.data['id'], WebhookEvent.objects.get().pk)
+
+    def test_reprocesar_desde_el_panel_responde_404(self, delay):
+        old = self._old_error()
+        delay.reset_mock()
+        self.client.force_authenticate(self.admin)
+        with self._purge_before_reopening(), self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'/api/v1/integraciones/eventos/{old.pk}/reprocesar/')
+        self.assertEqual(response.status_code, 404)
+        delay.assert_not_called()
+
+
 class TrimStoredEventsMigrationTest(BaseIntegracionTest):
     def _run(self):
         import_module('integraciones.migrations.0007_trim_pms_event_data').trim_event_data(apps, None)

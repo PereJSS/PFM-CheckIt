@@ -89,7 +89,8 @@ def reabrir_para_reproceso(evento):
     """
     Un reenvío del PMS de un evento en ERROR lo devuelve a RECIBIDO para que se
     reintente (p. ej. tras enlazar el external_id que faltaba). Devuelve True si
-    el evento queda pendiente de procesar.
+    el evento queda pendiente de procesar. Lanza WebhookEvent.DoesNotExist si la purga
+    lo borró después de leerlo.
     """
     if evento.estado == WebhookEvent.Estado.ERROR:
         WebhookEvent.objects.filter(pk=evento.pk, estado=WebhookEvent.Estado.ERROR).update(

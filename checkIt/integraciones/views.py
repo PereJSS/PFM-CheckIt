@@ -1,6 +1,7 @@
 import logging
 
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.parsers import JSONParser
@@ -60,21 +61,28 @@ class PmsWebhookView(APIView):
         serializer.is_valid(raise_exception=True)
         datos = serializer.validated_data
 
-        evento, creado = WebhookEvent.objects.get_or_create(
-            owner=request.user,
-            proveedor=datos['provider'],
-            event_id=datos['event_id'],
-            defaults={
+        event_fields = {
+            'owner': request.user,
+            'proveedor': datos['provider'],
+            'event_id': datos['event_id'],
+            'defaults': {
                 'api_key': request.auth,
                 'tipo': datos['event_type'],
                 'payload': {'data': datos['data']},
             },
-        )
+        }
+        evento, creado = WebhookEvent.objects.get_or_create(**event_fields)
 
         # Un reenvío de un evento ya resuelto (PROCESADO/IGNORADO) no se repite.
         # Si quedó en RECIBIDO (worker caído) o ERROR (p. ej. external_id sin enlazar),
         # el reenvío lo vuelve a encolar; procesar_evento es idempotente.
-        if not creado and not reabrir_para_reproceso(evento):
+        try:
+            pending = creado or reabrir_para_reproceso(evento)
+        except WebhookEvent.DoesNotExist:
+            # La purga lo borró tras leerlo: el reenvío entra como nuevo
+            evento, creado = WebhookEvent.objects.get_or_create(**event_fields)
+            pending = creado or reabrir_para_reproceso(evento)
+        if not pending:
             return Response(
                 {"id": evento.pk, "event_id": evento.event_id, "estado": evento.estado, "duplicado": True},
                 status=status.HTTP_200_OK,
@@ -197,7 +205,11 @@ class WebhookEventReprocesarView(APIView):
 
     def post(self, request, pk):
         evento = get_object_or_404(WebhookEvent, pk=pk, owner=request.user)
-        if not reabrir_para_reproceso(evento):
+        try:
+            pending = reabrir_para_reproceso(evento)
+        except WebhookEvent.DoesNotExist as exc:  # la purga lo borró tras leerlo
+            raise Http404 from exc
+        if not pending:
             return Response(
                 {"error": "Solo se pueden reprocesar eventos en error o pendientes."},
                 status=status.HTTP_409_CONFLICT,
