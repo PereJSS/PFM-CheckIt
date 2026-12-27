@@ -207,7 +207,7 @@ def _estado_sellado(inspeccion):
     if version is None:
         logger.error('Acta de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion.pk)
         return None, None, []
-    diferencias = diferencias_con_lo_sellado(inspeccion) if version == 2 else []
+    diferencias = diferencias_con_lo_sellado(inspeccion) if version >= 2 else []
     if diferencias:
         logger.error(
             'Acta de la inspección %s: la BD ya no coincide con lo sellado (%s)',
@@ -217,11 +217,11 @@ def _estado_sellado(inspeccion):
 
 
 def _checklist_sellado(inspeccion):
-    """Si el manifiesto congelado (v2, legible) lleva el checklist en su última hoja."""
+    """Si el manifiesto congelado (v2 o v3, legible) lleva el checklist en su última hoja."""
     from .verificador_paquete import hoja_de_checklist
 
     version, _, _ = _estado_sellado(inspeccion)
-    return version == 2 and hoja_de_checklist(inspeccion.manifiesto) is not None
+    return version is not None and version >= 2 and hoja_de_checklist(inspeccion.manifiesto) is not None
 
 
 def _seccion_checklist(inspeccion, s, numeros):
@@ -434,6 +434,34 @@ def _missing_manifest(inspeccion):
     return 'Manifiesto pendiente: se genera y se sella al completar la inspección.'
 
 
+def _manifest_scope(version):
+    """Qué cubre el sello, según la versión del manifiesto (None: ilegible)."""
+    if version is None:
+        return (
+            '<b>El manifiesto guardado no se puede interpretar:</b> este informe no puede afirmar '
+            'qué cubre el sello. Hay que revisarlo antes de usar el informe como prueba.'
+        )
+    if version == 1:
+        return (
+            'La raíz resume los hashes de todas las evidencias en el orden en que se registraron: '
+            'cambiar, añadir o quitar una foto cambia la raíz. En este manifiesto solo se sellan las '
+            'fotos: la estancia, la descripción, la hora del dispositivo y el checklist quedan '
+            'cubiertos por la firma de este informe.'
+        )
+    inspection = (
+        ' También sella el tipo de inspección y, si la hay, la raíz de la inspección con la que se compara.'
+        if version >= 3 else ''
+    )
+    return (
+        'La raíz resume, en el orden en que se registraron, el hash de cada foto junto con lo que '
+        'declaró el operario (estancia, descripción, punto del checklist y hora del dispositivo) '
+        'y, si hay checklist, el checklist en la última hoja: cambiar, añadir o quitar una foto o '
+        'cualquiera de esos datos cambia la raíz. El sello prueba que esos datos no han cambiado '
+        'desde entonces, no que sean ciertos; la hora del dispositivo sigue sin estar certificada.'
+        f'{inspection}'
+    )
+
+
 def _seccion_manifiesto(inspeccion, s):
     """Raíz Merkle de la inspección y su sello de tiempo, o el motivo por el que falta."""
     flowables = [_p('Manifiesto de la inspección (árbol de Merkle, RFC 6962)', s, 'h2')]
@@ -441,7 +469,7 @@ def _seccion_manifiesto(inspeccion, s):
         flowables.append(_p(_missing_manifest(inspeccion), s))
         return flowables
 
-    # En v2 la hoja del checklist no es una evidencia: se cuentan solo las fotos
+    # Desde v2 hay hojas que no son una evidencia: se cuentan solo las fotos
     version, num_fotos, diferencias = _estado_sellado(inspeccion)
     if inspeccion.manifiesto_tsa_token:
         ts = inspeccion.manifiesto_tsa_timestamp
@@ -466,26 +494,7 @@ def _seccion_manifiesto(inspeccion, s):
     ]
     flowables.append(_kv_table(filas, s))
     flowables.append(Spacer(1, 0.2 * cm))
-    if version is None:
-        alcance = (
-            '<b>El manifiesto guardado no se puede interpretar:</b> este informe no puede afirmar '
-            'qué cubre el sello. Hay que revisarlo antes de usar el informe como prueba.'
-        )
-    elif version == 2:
-        alcance = (
-            'La raíz resume, en el orden en que se registraron, el hash de cada foto junto con lo que '
-            'declaró el operario (estancia, descripción, punto del checklist y hora del dispositivo) '
-            'y, si hay checklist, el checklist en la última hoja: cambiar, añadir o quitar una foto o '
-            'cualquiera de esos datos cambia la raíz. El sello prueba que esos datos no han cambiado '
-            'desde entonces, no que sean ciertos; la hora del dispositivo sigue sin estar certificada.'
-        )
-    else:
-        alcance = (
-            'La raíz resume los hashes de todas las evidencias en el orden en que se registraron: '
-            'cambiar, añadir o quitar una foto cambia la raíz. En este manifiesto solo se sellan las '
-            'fotos: la estancia, la descripción, la hora del dispositivo y el checklist quedan '
-            'cubiertos por la firma de este informe.'
-        )
+    alcance = _manifest_scope(version)
     if diferencias:
         flowables.append(_p(
             '<b>Atención: lo que hay ahora en CheckIt ya no coincide con lo sellado</b> '
@@ -634,7 +643,7 @@ def _verify_section(inspeccion, s):
             'El detalle está en el anexo técnico.', s, 'grey',
         ))
     else:
-        cubre = 'las fotos y lo que declaró el operario' if version == 2 else 'solo las fotos'
+        cubre = 'las fotos y lo que declaró el operario' if version >= 2 else 'solo las fotos'
         story.append(_p(
             f'El sello de tiempo prueba que lo que cubre ({cubre}) existía a esa hora y no ha '
             'cambiado desde entonces, no que sea cierto. El detalle está en el anexo técnico.', s, 'grey',

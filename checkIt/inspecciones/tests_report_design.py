@@ -275,7 +275,7 @@ class ReportSealScopeTest(_WithInspection, TestCase):
         self.assertNotIn('El sello de tiempo prueba', summary)
 
     def test_unreadable_manifest_is_warned_on_the_first_page(self):
-        self._seal(manifiesto={'version': 3, 'hojas': [{}]}, manifiesto_raiz='ab' * 32)
+        self._seal(manifiesto={'version': 4, 'hojas': [{}]}, manifiesto_raiz='ab' * 32)
         with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
             summary = self._summary()
         self.assertIn('no se puede interpretar', summary)

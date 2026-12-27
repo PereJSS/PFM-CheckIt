@@ -24,7 +24,14 @@ from django.utils import timezone
 from ..models import Inspeccion
 from . import merkle
 from .tsa import PERFIL_MANIFIESTO, solicitar_sello_tiempo
-from .verificador_paquete import CAMPOS_SELLADOS, hoja_de_checklist, hojas_del_manifiesto, tiene_foto, version_de
+from .verificador_paquete import (
+    CAMPOS_SELLADOS,
+    hoja_de_checklist,
+    hojas_del_manifiesto,
+    inspection_data,
+    tiene_foto,
+    version_de,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,16 +134,24 @@ def leer_manifiesto(manifiesto):
 
 
 def diferencias_con_lo_sellado(inspeccion):
-    """Lo que en la BD ya no es lo sellado en un manifiesto v2 legible: textos cortos para
+    """Lo que en la BD ya no es lo sellado en un manifiesto legible (v2 o v3): textos cortos para
     el log y el acta. Vacía si coincide, si es v1 o si no hay manifiesto."""
     from .checklist import checklist_canonico
 
     manifiesto = inspeccion.manifiesto
-    if not inspeccion.manifiesto_raiz or leer_manifiesto(manifiesto)[0] != 2:
+    if not inspeccion.manifiesto_raiz or leer_manifiesto(manifiesto)[0] not in (2, 3):
         return []
     actuales = {evidencia_id: metadatos for evidencia_id, _, metadatos in _declarados(inspeccion)}
     diferencias = []
+    sealed = inspection_data(manifiesto)
+    if sealed is not None:
+        if sealed['inspeccion'] != inspeccion.pk:
+            diferencias.append('la inspección')
+        if sealed['propiedad'] != inspeccion.propiedad_id:
+            diferencias.append('la propiedad')
     for hoja in manifiesto['hojas']:
+        if hoja['tipo'] == 'inspeccion':
+            continue
         if hoja['tipo'] == 'checklist':
             if hoja['checklist'] != checklist_canonico(inspeccion):
                 diferencias.append('el checklist')

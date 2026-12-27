@@ -302,7 +302,7 @@ def _testigo_manifiesto(inspeccion_id):
         'raiz': fila['manifiesto_raiz'],
         'version': version,
         'hojas': len(hojas) if isinstance(hojas, list) else None,
-        # En v2 la hoja del checklist no es una evidencia (ADR-005)
+        # Desde v2 hay hojas que no son una evidencia (ADR-005 y ADR-008)
         'evidencias': evidencias,
         # El token RFC 3161 deja al PMS verificar el sello sin fiarse de CheckIt (openssl ts -verify)
         'tsa_token': base64.b64encode(bytes(token)).decode('ascii') if token else None,
