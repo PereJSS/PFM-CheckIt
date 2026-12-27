@@ -45,6 +45,10 @@ def manifest_v3(leaves=None, **changes):
     return {**manifiesto_v2(leaves), 'version': 3, **changes}
 
 
+def manifest_v2_sample():
+    return manifiesto_v2([hoja_foto(), hoja_checklist()])
+
+
 class InspectionLeafTest(SimpleTestCase):
     def test_vector_fijo(self):
         # Bytes exactos: si cambian, dejan de verificarse las raíces v3 ya selladas
@@ -142,6 +146,13 @@ class ManifestV3Test(SimpleTestCase):
     def test_el_manifiesto_no_admite_campos_que_no_conoce(self):
         with self.assertRaises(ValueError):
             hojas_del_manifiesto(manifest_v3(kind='CHECK_IN'))
+
+    def test_los_datos_generales_son_los_unicos_posibles(self):
+        # No entran en la raíz: otro valor parecería sellado sin estarlo
+        for changes in ({'algoritmo': 'sha512'}, {'arbol': {'nota': 'x'}}, {'inspeccion': 7.0}):
+            with self.subTest(changes), self.assertRaises(ValueError):
+                hojas_del_manifiesto(manifest_v3(**changes))
+            hojas_del_manifiesto({**manifest_v2_sample(), **changes})  # en v2 no cambia nada
 
     def test_dos_hojas_de_la_misma_evidencia(self):
         with self.assertRaises(ValueError):
@@ -306,6 +317,34 @@ class OldPackageWithInventedInspectionTest(tests_paquete._ConPaqueteExtraido, Te
         result = self._verificar()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('kind de la inspección no está en el manifiesto sellado', result.stdout)
+
+
+    def test_expediente_sin_los_datos_de_la_inspeccion(self):
+        for value in (None, 5, [{'kind': 'CHECK_IN'}]):
+            self._editar_expediente(lambda e, value=value: e.update(inspeccion=value))
+            result = self._verificar()
+            with self.subTest(value):
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('expediente.json no trae los datos de la inspección', result.stdout)
+
+    def test_ficha_con_un_archivo_que_no_es_texto(self):
+        self._editar_expediente(lambda e: e['evidencias'][0].update(archivo=5))
+        result = self._verificar()
+        self.assertEqual((result.returncode, result.stderr), (1, ''))
+        self.assertIn('RESULTADO: FALLO', result.stdout)
+
+
+class ReopenedPackageV3Test(_RealV3, tests_paquete._ConPaqueteExtraido, TestCase):
+    """Un v3 sellado, reabierto y vuelto a completar: viaja archivado y todo verifica."""
+
+    setUp = tests_paquete.PaqueteReabiertoV2Test.setUp
+
+    def test_el_v3_archivado_verifica(self):
+        result = self._verificar()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with open(self._ruta('manifiestos_anteriores/01_manifiesto.json')) as f:
+            archived = json.load(f)
+        self.assertEqual((archived['manifiesto']['version'], archived['raiz']), (3, self.primera))
 
 
 class V1WithForeignLeafTypeTest(tests_paquete._ConExpediente, TestCase):

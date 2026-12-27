@@ -247,6 +247,9 @@ def hojas_del_manifiesto(manifiesto):
     version = version_de(manifiesto)
     if version >= 3 and not set(manifiesto) <= _MANIFEST_FIELDS:
         raise ValueError('el manifiesto tiene campos que no se conocen')
+    # No entran en la raíz: solo se admite el valor que de verdad se ha usado
+    if version >= 3 and (manifiesto.get('algoritmo'), manifiesto.get('arbol')) != ('sha256', 'RFC6962-SHA256'):
+        raise ValueError('algoritmo o árbol del manifiesto desconocidos')
     hojas = manifiesto.get('hojas')
     if not isinstance(hojas, list):
         raise ValueError('las hojas del manifiesto no son una lista')
@@ -262,7 +265,8 @@ def hojas_del_manifiesto(manifiesto):
         positions = [i for i, hoja in enumerate(hojas) if hoja['tipo'] == 'inspeccion']
         if positions != [len(evidencias)]:
             raise ValueError('la hoja de la inspección tiene que ser una sola y seguir a las fotos')
-        if hojas[len(evidencias)]['metadatos']['inspeccion'] != manifiesto.get('inspeccion'):
+        if type(manifiesto.get('inspeccion')) is not int \
+                or hojas[len(evidencias)]['metadatos']['inspeccion'] != manifiesto['inspeccion']:
             raise ValueError('la inspección del manifiesto no es la de su hoja')
     return datos
 
@@ -501,8 +505,11 @@ def check_inspection(informe, manifiesto, expediente):
     """Desde v3, los datos de la inspección de expediente.json son los sellados; antes no
     se sellaban, así que no pueden aparecer."""
     sealed, shown = inspection_data(manifiesto), expediente.get('inspeccion')
+    if not isinstance(shown, dict):
+        informe.fallo('expediente.json no trae los datos de la inspección')
+        return
     if sealed is None:
-        invented = [k for k in _SHOWN_INSPECTION if k != 'id' and isinstance(shown, dict) and k in shown]
+        invented = [k for k in _SHOWN_INSPECTION if k != 'id' and k in shown]
         if invented:
             informe.fallo(f'{", ".join(invented)} de la inspección no está en el manifiesto sellado')
         return
@@ -527,7 +534,7 @@ def main():
         comprobar_sumas(informe)
         manifiesto = comprobar_manifiesto(informe)
         comprobar_evidencias(informe, manifiesto)
-    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         informe.fallo(f'paquete incompleto o mal formado: {e}')
     if informe.fallos:
         print(f'\nRESULTADO: FALLO ({informe.fallos} comprobaciones no superadas)')
