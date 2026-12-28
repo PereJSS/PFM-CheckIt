@@ -678,7 +678,7 @@ class ClaimReportTest(APITestCase):
     def test_other_admin_cannot_download_report(self):
         self.client.force_authenticate(user=self.other_admin)
         response = self.client.get(self._url(self.insp.pk))
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_operario_cannot_download_report(self):
         self.client.force_authenticate(user=self.op)
@@ -728,10 +728,24 @@ class ClaimReportStatusTest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response.data['pdf_listo'])
 
-    def test_status_other_admin_gets_403(self):
-        self.client.force_authenticate(user=self.other_admin)
-        response = self.client.get(self._url(self.insp.pk))
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+    def test_a_foreign_report_looks_like_a_missing_one(self):
+        # Un 403 diría qué números de inspección existen
+        stranger = User.objects.create_user(username='op2', password='Pass1234!', role=User.Role.OPERARIO)
+        for user in (self.other_admin, stranger):
+            self.client.force_authenticate(user=user)
+            for action in ('claim-report', 'claim-report-status'):
+                with self.subTest(user=user.username, action=action):
+                    foreign, missing = (
+                        self.client.get(f'/api/v1/inspecciones/{pk}/{action}/') for pk in (self.insp.pk, 999999)
+                    )
+                    self.assertEqual(foreign.status_code, status.HTTP_404_NOT_FOUND)
+                    self.assertEqual(foreign.data, missing.data)
+
+    def test_the_assigned_operario_gets_403(self):
+        self.client.force_authenticate(user=self.op)
+        for action in ('claim-report', 'claim-report-status'):
+            response = self.client.get(f'/api/v1/inspecciones/{self.insp.pk}/{action}/')
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, action)
 
     def test_status_unauthenticated_gets_401(self):
         response = self.client.get(self._url(self.insp.pk))
