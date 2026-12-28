@@ -54,10 +54,11 @@ describe("datosHoja, con el vector v2 de verificador_paquete.py", () => {
   });
 
   it.each([
-    ["versión desconocida", { version: 3, metadatos_sha256: v2.metadatos_sha256 }],
+    ["versión desconocida", { version: 4, metadatos_sha256: v2.metadatos_sha256 }],
     ["versión en texto", { version: "2", metadatos_sha256: v2.metadatos_sha256 }],
     ["sin versión", { metadatos_sha256: v2.metadatos_sha256 }],
     ["v2 sin metadatos", { version: 2, metadatos_sha256: null }],
+    ["v3 sin metadatos", { version: 3, metadatos_sha256: null }],
     ["v2 con metadatos que no son hex", { version: 2, metadatos_sha256: "zz" }],
     ["v2 con metadatos en mayúsculas", { version: 2, metadatos_sha256: "A".repeat(64) }],
     ["v2 con metadatos cortos", { version: 2, metadatos_sha256: "a".repeat(63) }],
@@ -179,6 +180,21 @@ describe("comprobarRespuesta", () => {
     const resultado = await comprobarRespuesta(v2.foto, datos);
     expect(resultado.manifiestos[0].inclusion).toBe(true);
     expect(resultado.manifiestos[0].version).toBe(2);
+  });
+
+  it("una foto de un manifiesto v3 se comprueba igual que en v2", async () => {
+    const v3 = vectores.respuesta_v3;
+    expect(datosHoja(v3.foto, { version: 3, metadatos_sha256: v3.metadatos_sha256 })).toBe(v3.hoja);
+    const datos = respuesta({
+      hash: v3.foto,
+      sello_individual: null,
+      manifiestos: [manifiesto({
+        version: 3, metadatos_sha256: v3.metadatos_sha256,
+        raiz: v3.raiz, indice: v3.indice, total: v3.total, prueba: v3.prueba,
+      })],
+    });
+    const resultado = await comprobarRespuesta(v3.foto, datos);
+    expect(resultado.manifiestos[0]).toMatchObject({ version: 3, comprobable: true, inclusion: true });
   });
 
   it("en v2 unos metadatos de otra hoja no llevan a la raíz", async () => {

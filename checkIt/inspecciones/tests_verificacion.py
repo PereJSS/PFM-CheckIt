@@ -886,7 +886,7 @@ class ManifiestoV2Test(_Base):
         ))
 
     def test_version_desconocida_es_una_anomalia(self):
-        self._vigente({**self.manifiesto, 'version': 3})
+        self._vigente({**self.manifiesto, 'version': 4})
         with self.assertLogs('inspecciones.services.verificacion', level='ERROR'):
             data = self._consultar(_hash(1))
         self.assertEqual((data['manifiestos'], data['anomalias']), ([], 1))

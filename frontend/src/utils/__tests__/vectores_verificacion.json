@@ -1155,5 +1155,91 @@
    "3451f91a41b82b72230028838bc61eac1fb4595c87dbddb1c5da72f0021c16ea"
   ],
   "raiz": "1a17f7d62be4af9752d90106191b9771bd36503e60b2f52488fdfa90b3ab1050"
+ },
+ "respuesta_v3": {
+  "foto": "d82ac6f0cfc2f364537ee495a09625a2abc1ec3dff00bf269d4e3ff7ed9601fd",
+  "metadatos_sha256": "ac02851ab24ea9468d5d17b0cd197c79deb70e3647f91e49fe54042b9cfb5141",
+  "hoja": "01d82ac6f0cfc2f364537ee495a09625a2abc1ec3dff00bf269d4e3ff7ed9601fdac02851ab24ea9468d5d17b0cd197c79deb70e3647f91e49fe54042b9cfb5141",
+  "indice": 1,
+  "total": 4,
+  "prueba": [
+   "ae51f5f38c2181c9d294bdb630dcdb64400c5fe718ef34989e589c3ffecfba13",
+   "93f72a9790b78aafe27ff0ecf4db8b32af9b0ffb44aa1c426652d6f94ef51c82"
+  ],
+  "raiz": "70c67cfc6dc7a2f95d0ceae5d9a8d6bae095b11b662f456c8f6fd22183ab779a",
+  "manifiesto": {
+   "version": 3,
+   "inspeccion": 7,
+   "algoritmo": "sha256",
+   "arbol": "RFC6962-SHA256",
+   "hojas": [
+    {
+     "tipo": "foto",
+     "evidencia": 11,
+     "sha256": "c534283ed3d47382521d93869ead7ef949a6cd79a03c5ece4517c96dd9086954",
+     "metadatos": {
+      "evidencia": 11,
+      "estancia": "Cocina",
+      "descripcion": null,
+      "punto": 3,
+      "capturada_en": "2026-11-27T10:00:00+00:00",
+      "sal": "00112233445566778899aabbccddeeff"
+     }
+    },
+    {
+     "tipo": "foto",
+     "evidencia": 12,
+     "sha256": "d82ac6f0cfc2f364537ee495a09625a2abc1ec3dff00bf269d4e3ff7ed9601fd",
+     "metadatos": {
+      "evidencia": 12,
+      "estancia": "Cocina",
+      "descripcion": null,
+      "punto": 3,
+      "capturada_en": "2026-11-27T10:00:00+00:00",
+      "sal": "ffeeddccbbaa99887766554433221100"
+     }
+    },
+    {
+     "tipo": "inspeccion",
+     "metadatos": {
+      "inspeccion": 7,
+      "propiedad": 4,
+      "kind": "CHECK_OUT",
+      "baseline": {
+       "inspeccion": 5,
+       "raiz": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "sal": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+     }
+    },
+    {
+     "tipo": "checklist",
+     "sal": "ffeeddccbbaa99887766554433221100",
+     "checklist": {
+      "formato": 1,
+      "plantilla": "Piso",
+      "plantilla_version": 2,
+      "estancias": [
+       {
+        "nombre": "Cocina",
+        "puntos": [
+         {
+          "id": 3,
+          "texto": "Horno",
+          "requiere_foto": true,
+          "resultado": "OK",
+          "nota": "",
+          "marcado_en": null,
+          "evidencias": [
+           11
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
  }
 }

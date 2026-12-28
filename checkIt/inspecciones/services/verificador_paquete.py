@@ -12,10 +12,18 @@ ningún otro sitio. Comprueba:
    y que es la huella que lleva el sello de tiempo manifiesto/raiz.tst.
 3. Que cada foto tiene el hash de su hoja, que su ruta de inclusión lleva a esa
    raíz y que su sello individual (si lo tiene) es de ese hash.
+4. Que cada manifiesto archivado al reabrir la inspección da su raíz y que esa es la
+   huella que lleva su sello.
+
+Los hashes, las raíces y las horas de los sellos que enseña expediente.json tienen que ser
+esos mismos. El resto de sus datos (avisos, dirección de la TSA, si el sello es cualificado,
+fecha_captura…) son informativos: este script no los comprueba.
 
 En la versión 2 del manifiesto cada hoja sella también los metadatos de la foto
 (estancia, descripción, punto del checklist, hora del dispositivo) y la última, el
 checklist: cambiar cualquiera de ellos en manifiesto.json cambia la raíz.
+La versión 3 añade una hoja con el tipo de inspección (entrada o salida) y, en una
+salida, la raíz de la inspección con la que se compara.
 
 No comprueba la firma de los sellos ni la del PDF: eso se hace con openssl y con
 un validador PAdES (ver LEEME.txt). Sin esa comprobación, quien rehiciera todo el
@@ -24,6 +32,7 @@ paquete con otros sellos también pasaría este script.
 En CheckIt este archivo vive en inspecciones/services/verificador_paquete.py; el
 árbol es una copia de services/merkle.py para que el paquete no dependa de nada.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -87,7 +96,20 @@ def verificar_inclusion(hoja, indice, total, prueba, raiz_esperada):
 # v1: el dato de cada hoja es el SHA-256 de la foto.
 # v2: foto = 0x01 ‖ sha256(foto) ‖ sha256(metadatos con sal); checklist (última hoja,
 # opcional) = 0x02 ‖ sha256({checklist, sal}). El primer byte separa los tipos.
-VERSIONES = (1, 2)
+# v3 (ADR-008): lo mismo y, entre las fotos y el checklist, siempre una hoja de la
+# inspección = 0x03 ‖ sha256({inspeccion, propiedad, kind, baseline, sal}).
+VERSIONES = (1, 2, 3)
+KINDS = {None: 'sin especificar', 'CHECK_IN': 'de entrada', 'CHECK_OUT': 'de salida'}
+_INSPECTION_FIELDS = {'inspeccion', 'propiedad', 'kind', 'baseline', 'sal'}
+# Desde v3 no se admite nada más junto a lo sellado: parecería sellado sin estarlo
+_LEAF_FIELDS = {
+    'foto': {'tipo', 'evidencia', 'sha256', 'metadatos'},
+    'inspeccion': {'tipo', 'metadatos'},
+    'checklist': {'tipo', 'checklist', 'sal'},
+}
+_MANIFEST_FIELDS = {'version', 'inspeccion', 'algoritmo', 'arbol', 'hojas', 'raiz'}
+# Raíz de un árbol sin hojas: es siempre la misma, así que no identifica ninguna inspección
+_EMPTY_ROOT = hashlib.sha256(b'').hexdigest()
 _HEX = frozenset('0123456789abcdef')
 # Topes: un manifiesto guardado o un paquete hostil no deben agotar la pila ni la CPU
 MAX_PROFUNDIDAD = 32
@@ -145,15 +167,40 @@ def _hash_foto(hoja):
     return bytes.fromhex(sha256)
 
 
+def _check_inspection_leaf(data):
+    """Estricto: un campo que no se conoce es algo sellado que no se sabría explicar."""
+    if not isinstance(data, dict) or set(data) != _INSPECTION_FIELDS or not _es_hex(data['sal'], 32):
+        raise ValueError('hoja de inspección mal formada o sin una sal válida')
+    if type(data['inspeccion']) is not int or type(data['propiedad']) is not int:
+        raise ValueError('hoja de inspección sin su inspección o su propiedad')
+    kind, baseline = data['kind'], data['baseline']
+    if not (kind is None or isinstance(kind, str)) or kind not in KINDS:
+        raise ValueError(f'tipo de inspección desconocido: {kind!r}')
+    if baseline is None:
+        return
+    if kind != 'CHECK_OUT':
+        raise ValueError('solo una inspección de salida se compara con otra')
+    if not isinstance(baseline, dict) or set(baseline) != {'inspeccion', 'raiz'} \
+            or type(baseline['inspeccion']) is not int \
+            or not (baseline['raiz'] is None or _es_hex(baseline['raiz'], 64)):
+        raise ValueError('inspección de referencia mal formada')
+    if not 0 < baseline['inspeccion'] < data['inspeccion']:
+        raise ValueError('la inspección de referencia tiene que ser anterior')
+    if baseline['raiz'] == _EMPTY_ROOT:
+        raise ValueError('la raíz de referencia es la de un manifiesto vacío')
+
+
 def datos_hoja(hoja, version):
     """Bytes que entran en el árbol por esta hoja (antes del prefijo 0x00 de RFC 6962)."""
     if not isinstance(hoja, dict):
         raise ValueError('hoja mal formada')
     if version == 1:
         return _hash_foto(hoja)
-    if version != 2:
+    if version not in VERSIONES:
         raise ValueError(f'versión de manifiesto no admitida: {version!r}')
     tipo = hoja.get('tipo')
+    if version >= 3 and isinstance(tipo, str) and tipo in _LEAF_FIELDS and set(hoja) != _LEAF_FIELDS[tipo]:
+        raise ValueError(f'hoja de tipo {tipo} con campos de más o de menos')
     if tipo == 'foto':
         metadatos = hoja.get('metadatos')
         if not isinstance(metadatos, dict) or not _es_hex(metadatos.get('sal'), 32):
@@ -168,22 +215,33 @@ def datos_hoja(hoja, version):
         if not isinstance(hoja.get('checklist'), dict) or not _es_hex(hoja.get('sal'), 32):
             raise ValueError('hoja del checklist sin checklist o sin una sal válida')
         return b'\x02' + _sha256(json_canonico({'checklist': hoja['checklist'], 'sal': hoja['sal']}))
+    if tipo == 'inspeccion' and version >= 3:
+        _check_inspection_leaf(hoja.get('metadatos'))
+        return b'\x03' + _sha256(json_canonico(hoja['metadatos']))
     raise ValueError(f'tipo de hoja desconocido: {tipo!r}')
 
 
 def tiene_foto(hoja, version):
-    """Si la hoja corresponde a una foto (en v1, todas; en v2, las de tipo foto)."""
+    """Si la hoja corresponde a una foto (en v1, todas; después, las de tipo foto)."""
     return version == 1 or hoja['tipo'] == 'foto'
 
 
 def hoja_de_checklist(manifiesto):
-    """La hoja del checklist de un manifiesto v2 ya validado, o None."""
+    """La hoja del checklist de un manifiesto v2 o v3 ya validado, o None."""
     hojas = manifiesto['hojas']
     return hojas[-1] if hojas and hojas[-1].get('tipo') == 'checklist' else None
 
 
+def inspection_data(manifiesto):
+    """Los datos sellados de la inspección de un manifiesto ya validado; None antes de v3."""
+    # En v1 los campos de más de una hoja se ignoran: «tipo» no significa nada
+    if version_de(manifiesto) < 3:
+        return None
+    return next((h['metadatos'] for h in manifiesto['hojas'] if h.get('tipo') == 'inspeccion'), None)
+
+
 def metadatos_sha256(hoja):
-    """Hash (hex) de los metadatos de una hoja de foto v2; None en las demás. Con la sal
+    """Hash (hex) de los metadatos de una hoja de foto desde v2; None en las demás. Con la sal
     dentro no deja adivinar los metadatos, así que se puede enseñar sin ellos."""
     if not isinstance(hoja, dict) or hoja.get('tipo') != 'foto':
         return None
@@ -194,17 +252,29 @@ def metadatos_sha256(hoja):
 def hojas_del_manifiesto(manifiesto):
     """Datos de todas las hojas, en orden. ValueError si alguna no se puede interpretar."""
     version = version_de(manifiesto)
+    if version >= 3 and not set(manifiesto) <= _MANIFEST_FIELDS:
+        raise ValueError('el manifiesto tiene campos que no se conocen')
+    # No entran en la raíz: solo se admite el valor que de verdad se ha usado
+    if version >= 3 and (manifiesto.get('algoritmo'), manifiesto.get('arbol')) != ('sha256', 'RFC6962-SHA256'):
+        raise ValueError('algoritmo o árbol del manifiesto desconocidos')
     hojas = manifiesto.get('hojas')
     if not isinstance(hojas, list):
         raise ValueError('las hojas del manifiesto no son una lista')
     datos = [datos_hoja(hoja, version) for hoja in hojas]
-    if version == 2:
+    if version >= 2:
         checklists = [i for i, hoja in enumerate(hojas) if hoja['tipo'] == 'checklist']
         if checklists and checklists != [len(hojas) - 1]:
             raise ValueError('la hoja del checklist tiene que ser una sola y la última')
         evidencias = [hoja['evidencia'] for hoja in hojas if hoja['tipo'] == 'foto']
         if len(set(evidencias)) != len(evidencias):
             raise ValueError('dos hojas de la misma evidencia')
+    if version >= 3:
+        positions = [i for i, hoja in enumerate(hojas) if hoja['tipo'] == 'inspeccion']
+        if positions != [len(evidencias)]:
+            raise ValueError('la hoja de la inspección tiene que ser una sola y seguir a las fotos')
+        if type(manifiesto.get('inspeccion')) is not int \
+                or hojas[len(evidencias)]['metadatos']['inspeccion'] != manifiesto['inspeccion']:
+            raise ValueError('la inspección del manifiesto no es la de su hoja')
     return datos
 
 
@@ -228,11 +298,8 @@ def _saltar(datos):
     return _der(datos, datos[0] if datos else -1)[1]
 
 
-def huella_sellada(token):
-    """Hash SHA-256 (hex) que sella un TimeStampToken DER (RFC 3161, messageImprint).
-
-    No valida la firma: eso lo hace openssl ts -verify.
-    """
+def _tst_info(token):
+    """Lo que hay en el TSTInfo de un TimeStampToken DER (RFC 3161) desde messageImprint."""
     content_info, _ = _der(token, 0x30)
     resto = _saltar(content_info)                       # contentType (id-signedData)
     signed_data, _ = _der(_der(resto, 0xA0)[0], 0x30)
@@ -243,13 +310,31 @@ def huella_sellada(token):
         raise ValueError('el sello no es un TimeStampToken')
     octetos, _ = _der(_der(resto, 0xA0)[0], 0x04)
     tst_info, _ = _der(octetos, 0x30)
-    resto = _saltar(_saltar(tst_info))                  # version, policy
-    imprint, _ = _der(resto, 0x30)
+    return _saltar(_saltar(tst_info))                   # version, policy
+
+
+def huella_sellada(token):
+    """Hash SHA-256 (hex) que sella un TimeStampToken DER (RFC 3161, messageImprint).
+
+    No valida la firma: eso lo hace openssl ts -verify.
+    """
+    imprint, _ = _der(_tst_info(token), 0x30)
     algoritmo, hashed = _der(imprint, 0x30)
     oid, _ = _der(algoritmo, 0x06)
     if oid != _OID_SHA256:
         raise ValueError('el sello no es de un hash SHA-256')
     return _der(hashed, 0x04)[0].hex()
+
+
+def sealed_time(token):
+    """Hora (UTC, ISO 8601, en segundos) que certifica un TimeStampToken: su genTime."""
+    resto = _saltar(_saltar(_tst_info(token)))          # messageImprint, serialNumber
+    text = _der(resto, 0x18)[0].decode('ascii')
+    if not text.endswith('Z'):
+        raise ValueError('la hora del sello no está en UTC')
+    # RFC 3161 admite fracciones de segundo; CheckIt guarda la hora sin ellas
+    moment = datetime.datetime.strptime(text[:-1].split('.')[0], '%Y%m%d%H%M%S')
+    return moment.replace(tzinfo=datetime.timezone.utc).isoformat()
 
 
 def _ruta_segura(nombre):
@@ -306,6 +391,10 @@ class Informe:
 def comprobar_sumas(informe):
     print('\n1. Integridad de los archivos (SHA256SUMS)')
     lineas = [linea for linea in _leer('SHA256SUMS').decode('utf-8').splitlines() if linea.strip()]
+    for linea in lineas:
+        if '  ' not in linea:
+            informe.fallo(f'SHA256SUMS: línea mal formada: {linea[:80]!r}')
+    lineas = [linea for linea in lineas if '  ' in linea]
     listados = {linea.split('  ', 1)[1] for linea in lineas}
     for nombre in ESENCIALES:
         if nombre not in listados:
@@ -343,9 +432,26 @@ def comprobar_manifiesto(informe):
         cuadra = False
         informe.fallo(f'manifiesto/raiz.tst sella {sellada}, no la raíz recalculada')
     # El checklist no tiene foto: queda probado si su hoja entra en la raíz sellada
-    if version == 2 and cuadra and hoja_de_checklist(manifiesto):
+    if version >= 2 and cuadra and hoja_de_checklist(manifiesto):
         informe.ok(f'checklist sellado (hoja {len(hojas) - 1})')
+    if version >= 3 and cuadra:
+        informe.ok(_describe_inspection(inspection_data(manifiesto)))
     return manifiesto
+
+
+def _describe_inspection(data):
+    text = f'sellada como inspección {KINDS[data["kind"]]}'
+    baseline = data['baseline']
+    if baseline is None:
+        return text
+    root = f'raíz {baseline["raiz"]}' if baseline['raiz'] else 'sin raíz con la que comprobarla'
+    return f'{text}, comparada con la {baseline["inspeccion"]} ({root})'
+
+
+def _different(shown, sealed):
+    """Campos de `sealed` que en `shown` faltan o tienen otro valor. Con json_canonico y no
+    con ==: para Python, 1, 1.0 y True son iguales."""
+    return [k for k, v in sealed.items() if k not in shown or json_canonico(shown[k]) != json_canonico(v)]
 
 
 def comprobar_evidencias(informe, manifiesto):
@@ -356,11 +462,12 @@ def comprobar_evidencias(informe, manifiesto):
     hojas = hojas_del_manifiesto(manifiesto)
     # Solo las hojas de foto necesitan una foto
     vistas = {i for i, h in enumerate(manifiesto['hojas']) if not tiene_foto(h, version)}
+    photo_count = len(hojas) - len(vistas)
     for ficha in expediente['evidencias']:
         archivo = ficha['archivo']
         try:
             datos = _leer(archivo)
-            prueba = json.loads(_leer(ficha['prueba']))
+            prueba = _leer_json(ficha['prueba'])
         except (OSError, ValueError) as e:
             informe.fallo(f'{archivo}: {e}')
             continue
@@ -369,16 +476,21 @@ def comprobar_evidencias(informe, manifiesto):
             informe.fallo(f'{archivo}: su prueba apunta a una hoja que no existe')
             continue
         hoja = manifiesto['hojas'][indice]
-        if not tiene_foto(hoja, version) or (version == 2 and hoja['evidencia'] != ficha.get('evidencia')):
+        if not tiene_foto(hoja, version) or (version >= 2 and _different(ficha, {'evidencia': hoja['evidencia']})):
             informe.fallo(f'{archivo}: la hoja {indice} no es la de esta foto')
+            continue
+        if indice in vistas:
+            informe.fallo(f'{archivo}: ficha repetida de la hoja {indice}')
             continue
         real = hashlib.sha256(datos).hexdigest()
         if real != hoja.get('sha256'):
             informe.fallo(f'{archivo}: su hash no es el de la hoja {indice} del manifiesto')
             continue
-        if version == 2:
+        if version >= 2:
             # Lo que enseña el expediente tiene que ser lo sellado, no otra cosa
-            distintos = [c for c in CAMPOS_SELLADOS if ficha.get(c) != hoja['metadatos'].get(c)]
+            distintos = _different(
+                {c: ficha.get(c) for c in CAMPOS_SELLADOS}, {c: hoja['metadatos'].get(c) for c in CAMPOS_SELLADOS},
+            )
             if distintos:
                 informe.fallo(f'{archivo}: {", ".join(distintos)} de expediente.json no es lo sellado')
                 continue
@@ -389,23 +501,39 @@ def comprobar_evidencias(informe, manifiesto):
         if ficha.get('sello') and huella_sellada(_leer(ficha['sello'])) != real:
             informe.fallo(f'{ficha["sello"]}: no sella el hash de {archivo}')
             continue
+        distintos = _different(prueba, {
+            'hoja_sha256': real, 'hoja': hojas[indice].hex(), 'total': len(hojas), 'raiz': manifiesto['raiz'],
+        })
+        if distintos:
+            informe.fallo(f'{archivo}: {", ".join(distintos)} de su prueba no es lo sellado')
+            continue
+        distintos = _different(ficha, {
+            'sha256': real, 'indice': indice, 'metadatos_sellados': version >= 2,
+            'tsa_timestamp': sealed_time(_leer(ficha['sello'])) if ficha.get('sello') else None,
+        })
+        if distintos:
+            informe.fallo(f'{archivo}: {", ".join(distintos)} de expediente.json no es lo sellado')
+            continue
         vistas.add(indice)
         informe.ok(f'{archivo} (hoja {indice})')
     faltan = set(range(len(hojas))) - vistas
     if faltan:
         informe.fallo(f'hojas del manifiesto sin foto verificada: {sorted(faltan)}')
-    if version == 2:
+    if version >= 2:
         comprobar_checklist(informe, manifiesto, expediente)
+    check_inspection(informe, manifiesto, expediente)
+    check_manifest_summary(informe, manifiesto, expediente, photo_count)
+    return expediente
 
 
-# Metadatos de cada foto que expediente.json enseña y que en v2 van sellados
+# Metadatos de cada foto que expediente.json enseña y que desde v2 van sellados
 CAMPOS_SELLADOS = ('estancia', 'descripcion', 'punto', 'capturada_en')
 # Campos del checklist de expediente.json que explican, no que se sellan
 _NOTAS_CHECKLIST = ('sellado', 'nota')
 
 
 def comprobar_checklist(informe, manifiesto, expediente):
-    """v2: el checklist de expediente.json es el de la hoja sellada, y solo hay uno si la hay."""
+    """Desde v2: el checklist de expediente.json es el de la hoja sellada, y solo hay uno si la hay."""
     hoja = hoja_de_checklist(manifiesto)
     mostrado = expediente.get('checklist')
     if hoja is None and mostrado is None:
@@ -422,6 +550,92 @@ def comprobar_checklist(informe, manifiesto, expediente):
             informe.fallo('el checklist de expediente.json no es el sellado')
 
 
+# Campo de expediente.json → campo sellado en la hoja de la inspección
+_SHOWN_INSPECTION = {'id': 'inspeccion', 'propiedad_id': 'propiedad', 'kind': 'kind', 'baseline': 'baseline'}
+
+
+def check_inspection(informe, manifiesto, expediente):
+    """Desde v3, los datos de la inspección de expediente.json son los sellados; antes no
+    se sellaban, así que no pueden aparecer."""
+    sealed, shown = inspection_data(manifiesto), expediente.get('inspeccion')
+    if not isinstance(shown, dict):
+        informe.fallo('expediente.json no trae los datos de la inspección')
+        return
+    if sealed is None:
+        invented = [k for k in _SHOWN_INSPECTION if k != 'id' and k in shown]
+        if invented:
+            informe.fallo(f'{", ".join(invented)} de la inspección no está en el manifiesto sellado')
+        return
+    different = _different(shown, {k: sealed[field] for k, field in _SHOWN_INSPECTION.items()})
+    if different:
+        informe.fallo(f'{", ".join(different)} de la inspección en expediente.json no es lo sellado')
+    else:
+        informe.ok('número, propiedad, tipo y referencia de la inspección en expediente.json son los sellados')
+
+
+def check_manifest_summary(informe, manifiesto, expediente, photo_count):
+    shown = expediente.get('manifiesto')
+    if not isinstance(shown, dict):
+        informe.fallo('expediente.json no trae los datos del manifiesto')
+        return
+    different = _different(shown, {
+        'archivo': 'manifiesto/manifiesto.json', 'sello': 'manifiesto/raiz.tst', 'raiz': manifiesto['raiz'],
+        'version': version_de(manifiesto), 'hojas': len(manifiesto['hojas']), 'evidencias': photo_count,
+        'tsa_timestamp': sealed_time(_leer('manifiesto/raiz.tst')),
+    })
+    if different:
+        informe.fallo(f'{", ".join(different)} del manifiesto en expediente.json no es lo sellado')
+    else:
+        informe.ok('raíz, versión, recuentos y hora del sello en expediente.json son los del manifiesto')
+
+
+_ARCHIVE_FOLDER = 'manifiestos_anteriores/'
+
+
+def check_archived(informe, manifiesto, expediente):
+    """Los manifiestos de completados anteriores: cada uno da su raíz y su sello es de ella."""
+    entries = expediente.get('manifiestos_anteriores')
+    if not isinstance(entries, list):
+        informe.fallo('manifiestos_anteriores de expediente.json no es una lista')
+        return
+    in_folder = {n for n in _archivos_del_paquete() if n.startswith(_ARCHIVE_FOLDER)}
+    if entries or in_folder:
+        print('\n4. Manifiestos sellados antes de reabrir la inspección')
+    listed = set()
+    for entry in entries:
+        name = entry['manifiesto']
+        if name in listed:
+            informe.fallo(f'{name}: repetido en expediente.json')
+            continue
+        listed |= {name, entry['sello']}
+        try:
+            root = _check_archive(entry, _leer_json(name), manifiesto['inspeccion'])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            informe.fallo(f'{name}: {e}')
+        else:
+            informe.ok(f'{name}: raíz {root}, y {entry["sello"]} la sella')
+    for name in sorted(in_folder - listed):
+        informe.fallo(f'{name}: no está en expediente.json')
+
+
+def _check_archive(entry, archived, inspection_id):
+    """Raíz (hex) de un manifiesto archivado; ValueError si algo no cuadra."""
+    old = archived['manifiesto']
+    root = raiz(hojas_del_manifiesto(old)).hex()
+    if {root} != {old['raiz'], archived['raiz'], entry['raiz']}:
+        raise ValueError(f'la raíz recalculada {root} no es la que se enseña')
+    if old['inspeccion'] != inspection_id:
+        raise ValueError('es de otra inspección')
+    if not entry['sello']:
+        raise ValueError('no tiene sello')
+    token = _leer(entry['sello'])
+    if huella_sellada(token) != root:
+        raise ValueError(f'{entry["sello"]} no sella su raíz')
+    if archived['tsa_timestamp'] != sealed_time(token):
+        raise ValueError('tsa_timestamp no es la hora de su sello')
+    return root
+
+
 def main():
     if len(sys.argv) != 2:
         print('Uso: python3 -I verificar.py <carpeta del paquete descomprimido>')
@@ -431,8 +645,9 @@ def main():
     try:
         comprobar_sumas(informe)
         manifiesto = comprobar_manifiesto(informe)
-        comprobar_evidencias(informe, manifiesto)
-    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+        expediente = comprobar_evidencias(informe, manifiesto)
+        check_archived(informe, manifiesto, expediente)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         informe.fallo(f'paquete incompleto o mal formado: {e}')
     if informe.fallos:
         print(f'\nRESULTADO: FALLO ({informe.fallos} comprobaciones no superadas)')

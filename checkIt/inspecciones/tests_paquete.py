@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -500,13 +501,13 @@ class PaqueteVerificadorV2Test(PaqueteVerificadorTest):
         with open(self._ruta('manifiesto/manifiesto.json')) as f:
             texto = f.read()
         with open(self._ruta('manifiesto/manifiesto.json'), 'w') as f:
-            f.write(texto.replace('"version": 2', '"version": 2, "version": 2', 1))
+            f.write(re.sub(r'("version": \d)', r'\1, \1', texto, count=1))
         self._rehacer_sumas()
         self._falla('clave duplicada')
 
     def test_version_desconocida_no_verifica(self):
         def cambio(m):
-            m['version'] = 3
+            m['version'] = 4
         self._editar_manifiesto(cambio)
         self._falla('versión de manifiesto no admitida')
 
@@ -587,7 +588,7 @@ class PaqueteV2ContenidoTest(_ConExpediente, TestCase):
 
     def test_manifiesto_guardado_ilegible_rompe_la_integridad(self):
         from .services.paquete import IntegridadRota
-        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(manifiesto={**self.inspeccion.manifiesto, 'version': 3})
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(manifiesto={**self.inspeccion.manifiesto, 'version': 4})
         self.inspeccion.refresh_from_db()
         with self.assertLogs('inspecciones.services.paquete', level='ERROR'), self.assertRaises(IntegridadRota):
             _construir(self.inspeccion)

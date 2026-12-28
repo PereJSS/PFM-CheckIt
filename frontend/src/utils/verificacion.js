@@ -25,7 +25,7 @@ function hashABytes(hex, formato = HASH_HEX) {
 }
 
 // Dato de la hoja que se puede comprobar con una foto (ADR-005): v1 = SHA-256 de la foto;
-// v2 = 0x01 ‖ SHA-256 de la foto ‖ SHA-256 de sus metadatos con sal.
+// v2 y v3 = 0x01 ‖ SHA-256 de la foto ‖ SHA-256 de sus metadatos con sal.
 const HOJA_HEX = /^(?:[0-9a-f]{64}|01[0-9a-f]{128})$/;
 
 // Hoja (hex) que corresponde a `foto` en ese manifiesto, o null si no se sabe rehacerla:
@@ -33,7 +33,7 @@ const HOJA_HEX = /^(?:[0-9a-f]{64}|01[0-9a-f]{128})$/;
 export function datosHoja(foto, manifiesto) {
   if (!esObjeto(manifiesto) || !HASH_HEX.test(foto)) return null;
   if (manifiesto.version === 1) return foto;
-  if (manifiesto.version === 2 && HASH_HEX.test(manifiesto.metadatos_sha256 ?? "")) {
+  if ([2, 3].includes(manifiesto.version) && HASH_HEX.test(manifiesto.metadatos_sha256 ?? "")) {
     return `01${foto}${manifiesto.metadatos_sha256}`;
   }
   return null;
@@ -187,7 +187,7 @@ async function comprobarManifiesto(foto, manifiesto) {
   return {
     vigente: datos.vigente === true,
     version: Number.isInteger(datos.version) ? datos.version : null,
-    // false si no se sabe rehacer la hoja (versión desconocida o v2 sin metadatos_sha256)
+    // false si no se sabe rehacer la hoja (versión desconocida o sin metadatos_sha256)
     comprobable: hoja !== null,
     raiz: typeof datos.raiz === "string" ? datos.raiz : null,
     inclusion:

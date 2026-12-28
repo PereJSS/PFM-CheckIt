@@ -664,7 +664,7 @@ class PdfManifiestoTest(_ConInspeccion, TestCase):
         self.assertNotIn('punto del checklist y hora del dispositivo', texto)
 
     def test_manifiesto_ilegible_no_promete_nada_sellado(self):
-        for ilegible in ({'version': 3, 'hojas': [{}]}, {'hojas': [{}, {}]}):
+        for ilegible in ({'version': 4, 'hojas': [{}]}, {'hojas': [{}, {}]}):
             with self.subTest(manifiesto=ilegible):
                 self._con_manifiesto(ilegible)
                 with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):

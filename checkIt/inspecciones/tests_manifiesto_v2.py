@@ -89,7 +89,7 @@ class VersionTest(SimpleTestCase):
         self.assertEqual(version_de({'version': 2, 'hojas': []}), 2)
 
     def test_version_desconocida_o_mal_formada_es_un_error(self):
-        for version in (3, 0, '2', True, None, 2.0):
+        for version in (4, 0, '2', True, None, 2.0):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 version_de({'version': version, 'hojas': []})
 
@@ -368,7 +368,7 @@ class GenerarV2Test(TestCase):
         self.assertEqual(leer_manifiesto(self._construir()), (2, 2))
         v1 = {'hojas': [{'evidencia': 1, 'sha256': FOTO}, {'evidencia': 2, 'sha256': FOTO_2}]}
         self.assertEqual(leer_manifiesto(v1), (1, 2))
-        for ilegible in (None, ['no', 'dict'], {'version': 3, 'hojas': []}, {'hojas': 'x'},
+        for ilegible in (None, ['no', 'dict'], {'version': 4, 'hojas': []}, {'hojas': 'x'},
                          manifiesto_v2([{'tipo': 'foto', 'evidencia': 1, 'sha256': FOTO}])):
             with self.subTest(ilegible=ilegible):
                 self.assertEqual(leer_manifiesto(ilegible), (None, None))

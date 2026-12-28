@@ -27,7 +27,15 @@ from . import merkle
 from .almacen import abrir_pdf
 from .checklist import checklist_canonico
 from .tsa import PERFIL_EVIDENCIAS, PERFIL_MANIFIESTO, configuracion, url_segura
-from .verificador_paquete import CAMPOS_SELLADOS, hoja_de_checklist, hojas_del_manifiesto, tiene_foto, version_de
+from .verificador_paquete import (
+    CAMPOS_SELLADOS,
+    hoja_de_checklist,
+    hojas_del_manifiesto,
+    inspection_data,
+    sealed_time,
+    tiene_foto,
+    version_de,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +97,17 @@ def _iso(fecha):
     return fecha.isoformat() if fecha else None
 
 
+def _seal_time(token, stored):
+    """La hora que lleva el propio sello, que es la que comprueba verificar.py. Si no se puede
+    leer, la guardada: el paquete se entrega y es verificar.py quien dice que el sello está mal."""
+    if not token:
+        return None
+    try:
+        return sealed_time(bytes(token))
+    except ValueError:
+        return stored
+
+
 class _Zip:
     """ZIP en un archivo temporal que va anotando el SHA-256 de cada entrada."""
 
@@ -128,7 +147,7 @@ def _añadir_evidencias(paquete, inspeccion):
         # Lo que se lee más abajo: si falta, también es un manifiesto ilegible (409, no 500)
         if not all(isinstance(manifiesto[campo], str) for campo in ('arbol', 'raiz')):
             raise ValueError('árbol o raíz mal formados')
-        if any(type(hoja.get('evidencia')) is not int for hoja in manifiesto['hojas'] if hoja.get('tipo') != 'checklist'):
+        if any(type(hoja.get('evidencia')) is not int for hoja in manifiesto['hojas'] if tiene_foto(hoja, version)):
             raise ValueError('hoja sin evidencia')
     except (KeyError, TypeError, ValueError) as exc:
         logger.error('Paquete probatorio de la inspección %s: manifiesto sellado ilegible: %s', inspeccion.pk, exc)
@@ -137,7 +156,7 @@ def _añadir_evidencias(paquete, inspeccion):
     fichas = []
     for indice, hoja in enumerate(manifiesto['hojas']):
         if not tiene_foto(hoja, version):
-            # El checklist no tiene foto: verificar.py lo comprueba desde manifiesto.json
+            # El checklist y la inspección no tienen foto: verificar.py los comprueba desde manifiesto.json
             continue
         evidencia = evidencias.pop(hoja['evidencia'], None)
         datos = _leer_foto(evidencia) if evidencia else None
@@ -170,7 +189,7 @@ def _añadir_evidencias(paquete, inspeccion):
             'ruta': [h.hex() for h in merkle.prueba_inclusion(hojas, indice)],
             'raiz': manifiesto['raiz'],
         })
-        if version == 2:
+        if version >= 2:
             # Sellados en la hoja: se enseña lo sellado, que es lo que verificar.py compara
             declarados = {campo: hoja['metadatos'].get(campo) for campo in CAMPOS_SELLADOS}
         else:
@@ -187,7 +206,7 @@ def _añadir_evidencias(paquete, inspeccion):
             'evidencia': evidencia.pk,
             'archivo': archivo,
             **declarados,
-            'metadatos_sellados': version == 2,
+            'metadatos_sellados': version >= 2,
             'capturada_en_certificada': False,
             'avisos_hora': evidencia.avisos_hora(),
             'fecha_captura': _iso(evidencia.fecha_captura),
@@ -195,7 +214,7 @@ def _añadir_evidencias(paquete, inspeccion):
             'indice': indice,
             'prueba': prueba,
             'sello': sello,
-            'tsa_timestamp': _iso(evidencia.tsa_timestamp),
+            'tsa_timestamp': _seal_time(evidencia.tsa_token, _iso(evidencia.tsa_timestamp)),
         })
 
     # Evidencias antiguas sin hash válido: no están en el manifiesto ni tienen prueba
@@ -215,12 +234,14 @@ def _añadir_manifiestos_anteriores(paquete, inspeccion):
     resumen = []
     for n, anterior in enumerate(inspeccion.manifiestos_anteriores or [], start=1):
         datos = {k: v for k, v in anterior.items() if k != 'tsa_token'}
+        token = base64.b64decode(anterior['tsa_token']) if anterior.get('tsa_token') else None
+        datos['tsa_timestamp'] = _seal_time(token, anterior.get('tsa_timestamp'))
         nombre = f'manifiestos_anteriores/{n:02d}_manifiesto.json'
         paquete.json(nombre, datos)
         sello = None
-        if anterior.get('tsa_token'):
+        if token:
             sello = f'manifiestos_anteriores/{n:02d}_raiz.tst'
-            paquete.añadir(sello, base64.b64decode(anterior['tsa_token']), comprimir=False)
+            paquete.añadir(sello, token, comprimir=False)
         resumen.append({'raiz': anterior.get('raiz'), 'archivado': anterior.get('archivado'),
                         'manifiesto': nombre, 'sello': sello})
     return resumen
@@ -257,14 +278,15 @@ def _añadir_certificados_tsa(paquete):
 
 
 def _checklist(inspeccion):
-    if version_de(inspeccion.manifiesto) == 2:
+    version = version_de(inspeccion.manifiesto)
+    if version >= 2:
         # El sellado en la última hoja, no el de la BD: verificar.py los compara
         hoja = hoja_de_checklist(inspeccion.manifiesto)
         if hoja is None:
             return None
         return {
             'sellado': True,
-            'nota': 'Sellado en la última hoja del manifiesto (versión 2).',
+            'nota': f'Sellado en la última hoja del manifiesto (versión {version}).',
             **hoja['checklist'],
         }
     datos = checklist_canonico(inspeccion)
@@ -278,6 +300,26 @@ def _checklist(inspeccion):
     }
 
 
+def _sealed_inspection(inspeccion):
+    """Lo que v3 sella de la inspección, tal como se selló; nada en v1 y v2."""
+    sealed = inspection_data(inspeccion.manifiesto)
+    if sealed is None:
+        return {}
+    return {'propiedad_id': sealed['propiedad'], 'kind': sealed['kind'], 'baseline': sealed['baseline']}
+
+
+def _property_warning(inspeccion):
+    """El nombre y la dirección no se sellan: si la propiedad ya no es la sellada, son de otra."""
+    sealed = inspection_data(inspeccion.manifiesto)
+    if sealed is None or sealed['propiedad'] == inspeccion.propiedad_id:
+        return []
+    logger.error('Paquete probatorio de la inspección %s: su propiedad ya no es la sellada', inspeccion.pk)
+    return [
+        f'La inspección se selló con la propiedad {sealed["propiedad"]} y ahora está en la '
+        f'{inspeccion.propiedad_id}: el nombre y la dirección que se muestran no son los de la sellada.',
+    ]
+
+
 def _expediente(inspeccion, fichas, anteriores, certificados, avisos):
     operario = inspeccion.operario
     return {
@@ -289,6 +331,7 @@ def _expediente(inspeccion, fichas, anteriores, certificados, avisos):
             'operario': (operario.get_full_name() or operario.username) if operario else None,
             'fecha_creacion': _iso(inspeccion.fecha_creacion),
             'clave_verificacion': inspeccion.clave_verificacion,
+            **_sealed_inspection(inspeccion),
         },
         'informe': 'informe_firmado.pdf',
         'manifiesto': {
@@ -296,11 +339,13 @@ def _expediente(inspeccion, fichas, anteriores, certificados, avisos):
             'sello': 'manifiesto/raiz.tst',
             'raiz': inspeccion.manifiesto_raiz,
             'version': version_de(inspeccion.manifiesto),
-            # En v2 la hoja del checklist no es una evidencia: hojas y evidencias pueden diferir
+            # Desde v2 hay hojas que no son una evidencia: hojas y evidencias pueden diferir
             'hojas': len(inspeccion.manifiesto['hojas']),
             'evidencias': len(fichas),
             'tsa_url': url_segura(inspeccion.manifiesto_tsa_url),
-            'tsa_timestamp': _iso(inspeccion.manifiesto_tsa_timestamp),
+            'tsa_timestamp': _seal_time(
+                inspeccion.manifiesto_tsa_token, _iso(inspeccion.manifiesto_tsa_timestamp),
+            ),
             'tsa_cualificada': inspeccion.manifiesto_tsa_cualificada,
             'tsa_verificado': inspeccion.manifiesto_tsa_verificado,
         },
@@ -396,6 +441,34 @@ _TEXTOS_LEEME = {
 }
 
 
+_TEXTOS_LEEME[3] = {
+    **_TEXTOS_LEEME[2],
+    'manifiesto': (
+        '- manifiesto/manifiesto.json: el manifiesto (versión 3), congelado al completar la\n'
+        '  inspección. Por cada foto, su hash SHA-256 y lo que declaró el operario (estancia,\n'
+        '  descripción, punto del checklist y hora del dispositivo) con una sal aleatoria; una\n'
+        '  hoja con el tipo de inspección y la inspección con la que se compara; y, si hay\n'
+        '  checklist, una última hoja con él. Y su raíz Merkle (árbol RFC 6962).'
+    ),
+    'verificar': (
+        '- verificar.py: comprueba hashes, árbol, pruebas de inclusión y la huella de cada sello,\n'
+        '  y que los datos, el tipo de inspección y el checklist de expediente.json son los sellados.'
+    ),
+    'demuestra': _TEXTOS_LEEME[2]['demuestra'] + (
+        '\n\nTambién van sellados el número de la inspección, el de su propiedad, el tipo (entrada,\n'
+        'salida o sin especificar) y, en una salida, el número y la raíz de la inspección con la\n'
+        'que se compara (expediente.json, «baseline»). El nombre y la dirección de la propiedad\n'
+        'no van sellados: los cubre la firma del informe.\n'
+        'Si la raíz de «baseline» está en el paquete de la otra inspección, su contenido es el que\n'
+        'había al completar esta. Si aquella se reabrió después, esa raíz estará en su carpeta\n'
+        'manifiestos_anteriores/. Sin raíz (null), la otra inspección no tenía entonces un\n'
+        'manifiesto con el que comprobarla.\n'
+        'No demuestra que no hubiera otra inspección entre medias.'
+    ),
+    'hora': _TEXTOS_LEEME[2]['hora'].replace('En la versión 2 queda', 'En la versión 3 queda'),
+}
+
+
 def _leeme(inspeccion, fichas, certificados):
     raiz = inspeccion.manifiesto_raiz
     tsa = url_segura(inspeccion.manifiesto_tsa_url) or 'TSA no registrada'
@@ -446,6 +519,10 @@ haya manipulado el paquete. Los demás pasos atan cada foto a esa raíz.
 
    python3 -I verificar.py .
 
+   Comprueba también que los hashes, las raíces y las horas de los sellos que enseña
+   expediente.json son los reales, y los manifiestos anteriores si los hay. Lo demás de
+   expediente.json (avisos, dirección de la TSA, fecha_captura…) es informativo.
+
    verificar.py viene dentro del paquete: si desconfías de quien te lo entregó, compáralo
    con la copia de referencia de CheckIt o usa solo los pasos 2 y 3, que no dependen de él.
    La integridad de los archivos también se comprueba con: sha256sum -c SHA256SUMS
@@ -493,6 +570,7 @@ def construir_paquete(inspeccion):
         fichas, avisos = _añadir_evidencias(paquete, inspeccion)
         paquete.json('manifiesto/manifiesto.json', inspeccion.manifiesto)
         paquete.añadir('manifiesto/raiz.tst', bytes(inspeccion.manifiesto_tsa_token), comprimir=False)
+        avisos += _property_warning(inspeccion)
         anteriores = _añadir_manifiestos_anteriores(paquete, inspeccion)
         certificados = _añadir_certificados_tsa(paquete)
         paquete.añadir('informe_firmado.pdf', pdf_datos, comprimir=False)

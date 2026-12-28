@@ -113,16 +113,17 @@ def _prueba(consulta, manifiesto, raiz, debe_estar):
         # Antes de recorrerlas: un manifiesto corrupto también cuesta
         consulta.hojas_restantes -= len(declaradas)
         hojas = hojas_del_manifiesto(manifiesto)
-        # En v2 solo las hojas de foto tienen una foto que buscar (el checklist no)
+        # Desde v2 solo las hojas de foto tienen una foto que buscar (el checklist no)
         indice = next((
             n for n, hoja in enumerate(declaradas)
             if tiene_foto(hoja, version) and hoja['sha256'] == consulta.hash_sha256
         ), None)
         arbol = manifiesto.get('arbol')
-        # Con él y la foto, quien consulta rehace la hoja v2 sin ver los metadatos (ADR-005)
-        metadatos = metadatos_sha256(declaradas[indice]) if indice is not None and version == 2 else None
+        # Con él y la foto, quien consulta rehace la hoja sin ver los metadatos (ADR-005)
+        metadatos = metadatos_sha256(declaradas[indice]) if indice is not None and version >= 2 else None
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        consulta.anomalia('manifiesto mal formado: %r', exc)
+        # Sin %r: el de un UnicodeEncodeError lleva el texto entero, con la descripción de la foto
+        consulta.anomalia('manifiesto mal formado: %s: %s', type(exc).__name__, exc)
         return None
     if indice is None:
         # Si las hojas ya no dan la raíz sellada, la de esta foto pudo haber estado ahí
