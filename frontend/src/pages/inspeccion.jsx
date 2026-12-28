@@ -22,6 +22,7 @@ import {
   motivoDescripcionNoValida,
   plazoSubida,
 } from "../services/formularioEvidencia";
+import KindBadge from "../components/KindBadge";
 import { horaDeArchivo } from "../utils/hora";
 
 // Diccionarios para mostrar estado con etiqueta legible y estilo visual consistente.
@@ -445,7 +446,9 @@ export default function InspectionPage() {
                 <span className="[@media(min-height:30rem)]:line-clamp-2 [overflow-wrap:anywhere]">
                   {seleccionada.propiedad_nombre || "Inspección"}
                 </span>{" "}
-                <span className="block text-sm font-medium text-slate-600">#{seleccionada.id}</span>
+                <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-600">
+                  #{seleccionada.id} <KindBadge kind={seleccionada.kind} />
+                </span>
               </h1>
             </>
           ) : (
@@ -684,6 +687,7 @@ export default function InspectionPage() {
                                   insp.fecha_creacion,
                                 ).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" })}
                               </p>
+                              <KindBadge kind={insp.kind} className="mt-1.5" />
                             </div>
                             <span
                               className={`shrink-0 rounded-md px-2.5 py-1 text-[13px] font-semibold ${ESTADO_BADGE[insp.estado]}`}

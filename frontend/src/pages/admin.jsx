@@ -6,7 +6,9 @@ import PlantillasPanel from "../components/checklists/PlantillasPanel";
 import { aplicarChecklist, listarPlantillas } from "../services/checklists";
 import { motivoDelRechazo } from "../services/erroresSubida";
 import { CampoFormulario, ErrorGeneral } from "../components/CampoFormulario";
+import AssignInspectionForm from "../components/AssignInspectionForm";
 import EmptyValue from "../components/EmptyValue";
+import KindBadge from "../components/KindBadge";
 import ScrollArea from "../components/ScrollArea";
 import { useErroresFormulario } from "../hooks/useErroresFormulario";
 import { erroresDelServidor, validarOperario, validarPropiedad } from "../services/validacionFormularios";
@@ -89,7 +91,6 @@ async function esperarPdf(id, signal) {
 }
 
 // Valores iniciales para resetear formularios sin repetir objetos literales.
-const FORM_EMPTY = { propiedad: "", operario: "" };
 const PROP_EMPTY = {
   nombre: "",
   direccion: "",
@@ -105,6 +106,8 @@ const OP_EMPTY = {
   last_name: "",
   password: "",
 };
+
+const LOAD_ERROR = "No se pudieron cargar las inspecciones.";
 
 // Módulos del panel: la pestaña de navegación y el título de la página
 const PESTANAS = [
@@ -144,6 +147,14 @@ export default function AdminPage() {
 
   // ── Inspecciones ──────────────────────────────────────────────────────────
   const [inspections, setInspections] = useState([]);
+  const [error, setError] = useState(null);
+  const [inspectionsLoaded, setInspectionsLoaded] = useState(false);
+  const showInspections = useCallback((res) => {
+    setInspections(res.data);
+    setInspectionsLoaded(true);
+    // Solo el aviso de la carga: los de otras acciones siguen a la vista
+    setError((current) => (current === LOAD_ERROR ? null : current));
+  }, []);
   const [propiedades, setPropiedades] = useState([]);
   const [operarios, setOperarios] = useState([]);
   // Plantillas de checklist (#19): para elegir en la propiedad y aplicar a inspecciones
@@ -163,7 +174,6 @@ export default function AdminPage() {
         }),
     [],
   );
-  const [error, setError] = useState(null);
   // Avisos de Propiedades y Operarios, aparte del de inspecciones (que decide su estado vacío)
   const [avisoProp, setAvisoProp] = useState(null);
   const [avisoOp, setAvisoOp] = useState(null);
@@ -175,10 +185,11 @@ export default function AdminPage() {
   // AbortController, que corta la espera del PDF si se sale del panel
   const descargaEnCurso = useRef(null);
   useEffect(() => () => descargaEnCurso.current?.abort(), []);
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(FORM_EMPTY);
-  const [formError, setFormError] = useState(null);
-  const [saving, setSaving] = useState(false);
+  // Formulario abierto: null, "new" o la inspección que se edita
+  const [formTarget, setFormTarget] = useState(null);
+  const newInspectionButton = useRef(null);
+  // Confirmación de lo guardado; se vacía al abrir otro formulario
+  const [savedNotice, setSavedNotice] = useState("");
 
   // ── Propiedades ───────────────────────────────────────────────────────────
   const [showPropForm, setShowPropForm] = useState(false);
@@ -236,18 +247,18 @@ export default function AdminPage() {
   const loadAll = useCallback(() => {
     api
       .get("/inspecciones/")
-      .then((res) => setInspections(res.data))
-      .catch(() => setError("No se pudieron cargar las inspecciones."));
+      .then(showInspections)
+      .catch(() => setError(LOAD_ERROR));
     cargarPropiedades();
     cargarOperarios();
     cargarPlantillas();
-  }, [cargarPlantillas, cargarPropiedades, cargarOperarios]);
+  }, [showInspections, cargarPlantillas, cargarPropiedades, cargarOperarios]);
 
   const cargarInspecciones = () =>
     api
       .get("/inspecciones/")
-      .then((res) => setInspections(res.data))
-      .catch(() => setError("No se pudieron cargar las inspecciones."));
+      .then(showInspections)
+      .catch(() => setError(LOAD_ERROR));
 
   // Copia la plantilla de su propiedad (o la por defecto) a una inspección abierta sin checklist
   const handleAplicarChecklist = async (id) => {
@@ -275,7 +286,7 @@ export default function AdminPage() {
     const refreshInspections = () => {
       api
         .get("/inspecciones/")
-        .then((res) => setInspections(res.data))
+        .then(showInspections)
         .catch(() => {});
     };
 
@@ -295,7 +306,7 @@ export default function AdminPage() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [showInspections]);
 
   // ── Handlers inspecciones ─────────────────────────────────────────────────
   // Extrae nombre de archivo desde Content-Disposition (incluyendo UTF-8).
@@ -388,31 +399,44 @@ export default function AdminPage() {
   // Cierre de sesión: anula el refresh en el servidor, limpia tokens y va a /login.
   const handleLogout = salir;
 
-  // Crea una inspección asignando propiedad + operario seleccionados.
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setFormError(null);
-    if (!form.propiedad || !form.operario) {
-      setFormError("Selecciona una propiedad y un operario.");
-      // El foco va al primero que falta: si el error se repite, no se volvería a anunciar
-      document.getElementById(form.propiedad ? "inspeccion-operario" : "inspeccion-propiedad")?.focus();
+  // Abre el alta ("new") o la edición. Si ya está abierto, conserva lo escrito y su copia de partida
+  // (con otra más nueva, guardar desharía lo que otro haya cambiado): solo lleva el foco
+  const openInspectionForm = (target) => {
+    setSavedNotice("");
+    if (formTarget && formTarget.id === target.id) {
+      document.getElementById("inspeccion-form-titulo")?.focus();
       return;
     }
-    setSaving(true);
-    try {
-      await api.post("/inspecciones/", {
-        propiedad: Number(form.propiedad),
-        operario: Number(form.operario),
-        estado: "PENDIENTE",
-      });
-      setForm(FORM_EMPTY);
-      setShowForm(false);
-      loadAll();
-    } catch {
-      setFormError("No se pudo crear la inspección. Inténtalo de nuevo.");
-    } finally {
-      setSaving(false);
+    setError(null);
+    setFormTarget(target);
+  };
+
+  const handleInspectionSaved = (saved, stillOpen) => {
+    if (stillOpen) closeInspectionForm();
+    if (!saved) return setSavedNotice("No había cambios que guardar.");
+    if (formTarget === "new") {
+      setSavedNotice("Inspección creada.");
+    } else {
+      setSavedNotice(`Inspección #${formTarget.id} guardada.`);
+      // Sin esperar a la recarga: reabrirla antes partiría de los datos viejos
+      setInspections((list) => list.map((i) => (i.id === formTarget.id ? { ...i, ...saved } : i)));
     }
+    cargarInspecciones();
+  };
+
+  const handleInspectionRejected = (reason) => {
+    if (reason) {
+      const what = formTarget === "new" ? "No se creó la inspección" : `No se guardaron los cambios de la inspección #${formTarget.id}`;
+      setError(`${what}: ${reason}`);
+    }
+    cargarInspecciones();
+  };
+
+  // El formulario desaparece: el foco vuelve al botón que lo abrió, no al <body>
+  const closeInspectionForm = () => {
+    const opener = formTarget?.id && document.getElementById(`editar-inspeccion-${formTarget.id}`);
+    (opener || newInspectionButton.current)?.focus();
+    setFormTarget(null);
   };
 
   // ── Handlers propiedades ──────────────────────────────────────────────────
@@ -623,85 +647,39 @@ export default function AdminPage() {
                 </p>
               </div>
               <button
-                onClick={() => {
-                  setShowForm((v) => !v);
-                  setFormError(null);
-                  setForm(FORM_EMPTY);
-                }}
+                ref={newInspectionButton}
+                onClick={() => openInspectionForm("new")}
                 className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition"
               >
-                {showForm ? "Cancelar" : "+ Nueva inspección"}
+                + Nueva inspección
               </button>
             </div>
 
-            {showForm && (
-              <form
-                onSubmit={handleSubmit}
-                className="mb-8 bg-white border border-slate-200 rounded-xl p-6 shadow-sm"
-              >
-                <h2 className="text-base font-semibold text-slate-800 mb-4">
-                  Asignar nueva inspección
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="inspeccion-propiedad" className="block text-xs font-medium text-slate-500 mb-1">
-                      Propiedad
-                    </label>
-                    <select
-                      id="inspeccion-propiedad"
-                      aria-invalid={formError && !form.propiedad ? "true" : undefined}
-                      aria-describedby={formError ? "inspeccion-error" : undefined}
-                      value={form.propiedad}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, propiedad: e.target.value }))
-                      }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-600"
-                    >
-                      <option value="">Selecciona una propiedad…</option>
-                      {propiedades.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="inspeccion-operario" className="block text-xs font-medium text-slate-500 mb-1">
-                      Operario
-                    </label>
-                    <select
-                      id="inspeccion-operario"
-                      aria-invalid={formError && !form.operario ? "true" : undefined}
-                      aria-describedby={formError ? "inspeccion-error" : undefined}
-                      value={form.operario}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, operario: e.target.value }))
-                      }
-                      className="w-full rounded-lg border border-slate-500 px-3 py-2 text-sm text-slate-800 bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-600"
-                    >
-                      <option value="">Selecciona un operario…</option>
-                      {operarios.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                {formError && (
-                  <p id="inspeccion-error" role="alert" className="mt-3 text-xs text-red-700">{formError}</p>
-                )}
-                <div className="mt-4 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
-                  >
-                    {saving ? "Asignando…" : "Crear inspección"}
-                  </button>
-                </div>
-              </form>
-            )}
+          </>
+        )}
+
+        {/* Oculto en otra pestaña, no desmontado: conserva lo escrito */}
+        {formTarget && (
+          <div hidden={tab !== "inspecciones"}>
+            <AssignInspectionForm
+              key={formTarget.id ?? "new"}
+              inspection={formTarget === "new" ? null : formTarget}
+              inspections={inspectionsLoaded ? inspections : null}
+              propiedades={propiedades}
+              operarios={operarios}
+              onSaved={handleInspectionSaved}
+              onRejected={handleInspectionRejected}
+              onCancel={closeInspectionForm}
+            />
+          </div>
+        )}
+
+        {tab === "inspecciones" && (
+          <>
+            {/* Siempre montado: el lector de pantalla anuncia el texto cuando aparece */}
+            <p role="status" className="text-sm font-medium text-emerald-800 not-empty:mb-6">
+              {savedNotice}
+            </p>
 
             {error && (
               <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
@@ -761,7 +739,12 @@ export default function AdminPage() {
                           #{insp.id}
                         </td>
                         <td role="cell" className="px-5 py-3.5 font-medium text-slate-800">
-                          {insp.propiedad_nombre}
+                          {insp.propiedad_nombre} <KindBadge kind={insp.kind} />
+                          {insp.baseline && (
+                            <span className="block mt-1 text-xs font-normal text-slate-600">
+                              Se compara con #{insp.baseline}
+                            </span>
+                          )}
                         </td>
                         <td role="cell" data-label="Operario" className="px-5 py-3.5 text-slate-600">
                           {insp.operario_nombre ?? <EmptyValue />}
@@ -815,6 +798,15 @@ export default function AdminPage() {
                               <span className="text-slate-600 text-xs italic">
                                 Pendiente de operario
                               </span>
+                              <button
+                                type="button"
+                                id={`editar-inspeccion-${insp.id}`}
+                                aria-label={`Editar la inspección ${insp.id}`}
+                                onClick={() => openInspectionForm(insp)}
+                                className="min-h-8 px-2 rounded text-xs font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600"
+                              >
+                                Editar
+                              </button>
                               {!insp.checklist_resumen && plantillas.length > 0 && (
                                 <button
                                   type="button"

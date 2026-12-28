@@ -459,3 +459,18 @@ describe("InspectionPage: corregir la descripción de una foto rechazada", () =>
     expect(screen.queryByRole("button", { name: /Corregir descripción/ })).toBeNull();
   });
 });
+
+describe("InspectionPage: entrada y salida", () => {
+  it("la tarjeta dice si es de entrada o de salida; sin tipo, nada", async () => {
+    offline.getRejectedEvidences.mockResolvedValue([]);
+    api.get.mockResolvedValueOnce({
+      data: [
+        { id: 5, estado: "PENDIENTE", propiedad_nombre: "Piso Centro", kind: "CHECK_OUT" },
+        { id: 6, estado: "PENDIENTE", propiedad_nombre: "Casa" },
+      ],
+    });
+    render(<InspectionPage />);
+    expect(within(await screen.findByRole("button", { name: /Piso Centro/ })).getByText("Salida")).toBeTruthy();
+    expect(within(screen.getByRole("button", { name: /Casa/ })).queryByText(/Entrada|Salida/)).toBeNull();
+  });
+});

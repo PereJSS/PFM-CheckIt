@@ -284,12 +284,11 @@ describe("Admin: tablas en pantallas estrechas y errores", () => {
     await user.click(await screen.findByRole("button", { name: "+ Nueva inspección" }));
     await user.click(screen.getByRole("button", { name: "Crear inspección" }));
 
-    expect(screen.getByRole("alert").textContent).toBe("Selecciona una propiedad y un operario.");
     const propiedad = screen.getByRole("combobox", { name: "Propiedad" });
     const operario = screen.getByRole("combobox", { name: "Operario" });
     expect(document.activeElement).toBe(propiedad);
     expect(propiedad.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(propiedad.getAttribute("aria-describedby")).textContent).toMatch(/Selecciona/);
+    expect(document.getElementById(propiedad.getAttribute("aria-describedby")).textContent).toMatch(/Selecciona una propiedad/);
 
     await user.selectOptions(propiedad, String(PROPIEDAD.id));
     await user.click(screen.getByRole("button", { name: "Crear inspección" }));
@@ -301,5 +300,10 @@ describe("Admin: tablas en pantallas estrechas y errores", () => {
     responder({ "/inspecciones/": conEstado(500) });
     render(<Admin />);
     expect((await screen.findByRole("alert")).textContent).toBe("No se pudieron cargar las inspecciones.");
+
+    // El aviso se quita cuando una recarga va bien
+    responder({});
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

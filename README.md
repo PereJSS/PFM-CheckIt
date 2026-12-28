@@ -8,7 +8,7 @@ Plataforma web para inspecciones de propiedades con evidencias fotográficas, tr
 
 CheckIt separa dos flujos de trabajo:
 
-- Administrador: crea propiedades, gestiona operarios, asigna inspecciones y descarga informes.
+- Administrador: crea propiedades, gestiona operarios, asigna inspecciones (de entrada o de salida) y descarga informes. Mientras una inspección sigue abierta, puede cambiar su operario, su tipo y con cuál se compara.
 - Operario: ejecuta la inspección en campo, sube evidencias y completa el proceso.
 
 Cuando una inspección se completa, el backend puede generar un informe PDF firmado con certificado X.509 y con metadatos de integridad de evidencias (hash + TSA cuando se envía).
