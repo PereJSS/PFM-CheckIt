@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from django.utils.timezone import localtime, now as tz_now
 from PIL import Image as PILImage
 from reportlab.lib import colors
@@ -36,6 +37,7 @@ from reportlab.platypus.doctemplate import LayoutError
 from core.images import InvalidPhoto, PhotoTooLarge, load_photo
 
 from ..models import Evidencia, Inspeccion, caracter_prohibido_en_descripcion
+from .verificador_paquete import huella_sellada, sealed_time
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,8 @@ def _styles():
         'figure': ParagraphStyle('figure', parent=bold, fontSize=17, leading=21),
         'missing': set(),
         'changed': [],
+        'baseline_changed': [],
+        'sealed': {},
     }
 
 
@@ -197,6 +201,19 @@ def _nota_para_tabla(texto):
     entre páginas y cientos de saltos harían imposible generar el acta (LayoutError)."""
     lineas = [linea.strip() for linea in (texto or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')]
     return _descripcion_para_acta(' / '.join(linea for linea in lineas if linea))
+
+
+def _sealed_hashes(inspeccion):
+    """Huella sellada de cada foto, por id. Vacío si no hay manifiesto legible."""
+    from .manifiesto import leer_manifiesto
+    from .verificador_paquete import tiene_foto
+
+    if not inspeccion.manifiesto_raiz:
+        return {}
+    version, _ = leer_manifiesto(inspeccion.manifiesto)
+    if version is None:
+        return {}
+    return {h.get('evidencia'): h['sha256'] for h in inspeccion.manifiesto['hojas'] if tiene_foto(h, version)}
 
 
 def _estado_sellado(inspeccion):
@@ -400,7 +417,8 @@ def _photo_image(evidencia, s):
     if datos is None:
         return aviso('archivo no disponible')
     avisos = []
-    huella = (evidencia.hash_sha256 or '').strip().lower()
+    # La sellada manda: quien cambia el archivo puede cambiar también la columna
+    huella = s['sealed'].get(evidencia.pk) or (evidencia.hash_sha256 or '').strip().lower()
     if huella and hashlib.sha256(datos.getvalue()).hexdigest() != huella:
         logger.error('La foto guardada de la evidencia %s no coincide con su huella', evidencia.pk)
         s['changed'].append(evidencia.pk)
@@ -433,19 +451,33 @@ def _state_before(point):
     return 'ya constaba un daño' if point.result == 'DANO' else _resultado_para_acta(point.result)
 
 
-def _sealed_photo_image(sealed, evidencia, s):
+def _seal_time(evidencia, sha256):
+    """La hora que lleva el propio sello de esa huella, no la columna, que es un dato aparte."""
+    if not evidencia.tsa_token:
+        return 'pendiente'
+    try:
+        token = bytes(evidencia.tsa_token)
+        if huella_sellada(token) != sha256:
+            return 'no corresponde a esta foto'
+        return _datetime(parse_datetime(sealed_time(token)))
+    except ValueError:
+        return 'ilegible'
+
+
+def _sealed_photo_image(sealed, evidencia, s, changed):
     """La foto de la comparación, solo si el archivo guardado da la huella sellada: aquí se afirma
-    cómo estaba algo, y otra foto diría otra cosa."""
-    data = _leer_foto(evidencia) if evidencia else None
+    cómo estaba algo, y otra foto diría otra cosa. Si no la da, la apunta en `changed`."""
+    data = _leer_foto(evidencia)
     if data is None:
-        return _p('Foto sellada, pero su archivo ya no está disponible.', s, 'warning')
+        return _p('Foto sellada, pero no se pudo leer al generar este informe.', s, 'warning')
     if hashlib.sha256(data.getvalue()).hexdigest() != sealed.sha256:
         logger.error('La foto guardada de la evidencia %s no es la sellada: no se enseña', sealed.evidencia_id)
+        changed.append(sealed.evidencia_id)
         return _p('El archivo guardado no es el que se selló: no se enseña.', s, 'warning')
     try:
         copy, _ = load_photo(data.getvalue())
     except InvalidPhoto:
-        return _p('Este informe no puede mostrar la foto: está en el paquete probatorio.', s, 'warning')
+        return _p('Este informe no puede mostrar la foto (formato no compatible o demasiado grande).', s, 'warning')
     copy.thumbnail((_PAIR_PIXELS, _PAIR_PIXELS))
     out = io.BytesIO()
     copy.save(out, 'JPEG', quality=75)
@@ -453,16 +485,19 @@ def _sealed_photo_image(sealed, evidencia, s):
     return ReportPhoto(out.getvalue(), copy.width * scale, copy.height * scale)
 
 
-def _compared_photo(sealed, evidencias, label, s):
+def _compared_photo(sealed, evidencias, label, s, changed):
     """Celda de una foto: la imagen, de qué acta sale y su hora de sello."""
     if sealed is None:
         return ''
     evidencia = evidencias.get(sealed.evidencia_id)
-    sealed_at = _datetime(evidencia.tsa_timestamp) if evidencia and evidencia.tsa_timestamp else 'pendiente'
-    return [
-        _sealed_photo_image(sealed, evidencia, s), Spacer(1, 3),
-        _p(f'{label} · sello TSA: {sealed_at}<br/>Huella {sealed.sha256[:16]}…', s, 'grey'),
-    ]
+    if evidencia is None:
+        image = _p('Foto sellada que ya no está en esa inspección.', s, 'warning')
+    else:
+        image = _sealed_photo_image(sealed, evidencia, s, changed)
+        if sealed.evidencia_id not in changed:
+            # De un archivo que no es el sellado no se da hora: parecería la suya
+            label = f'{label} · sello TSA {_seal_time(evidencia, sealed.sha256)}'
+    return [image, Spacer(1, 3), _p(f'{label}<br/>Huella sellada {sealed.sha256[:16]}…', s, 'grey')]
 
 
 def _compared_point(pair, comparison, old, new, numeros, s):
@@ -473,15 +508,15 @@ def _compared_point(pair, comparison, old, new, numeros, s):
     rows = []
     for left, right in list(zip_longest(before, after))[:MAX_PAIRS_PER_POINT]:
         rows.append([
-            _compared_photo(left, old, f'Acta {number}', s),
+            _compared_photo(left, old, f'Acta {number}', s, s['baseline_changed']),
             '',
-            _compared_photo(right, new, f"Foto n.º {numeros.get(right.evidencia_id, '—')}" if right else '', s),
+            _compared_photo(right, new, f"Foto n.º {numeros.get(right.evidencia_id, '—')}" if right else '', s, s['changed']),
         ])
     # Sin ninguna foto en un lado, se dice: un hueco parecería un fallo
     if rows and not before:
-        rows[0][0] = _p(f'Sin fotos de este punto en el acta {number}.', s, 'grey')
+        rows[0][0] = _p(f'Sin fotos selladas de este punto en el acta {number}.', s, 'grey')
     if rows and not after:
-        rows[0][2] = _p('Sin fotos de este punto en esta acta.', s, 'grey')
+        rows[0][2] = _p('Sin fotos selladas de este punto en esta acta.', s, 'grey')
     header = Table([[
         _p(f'<b>Antes</b> (acta {number}): {_state_before(pair.before)}', s), '',
         _p(f'<b>Ahora</b>: {_resultado_para_acta(pair.after.result)}', s),
@@ -501,8 +536,7 @@ def _compared_point(pair, comparison, old, new, numeros, s):
     hidden = max(len(before), len(after)) - MAX_PAIRS_PER_POINT
     if hidden > 0:
         flowables.append(_p(
-            f'De este punto solo se comparan {MAX_PAIRS_PER_POINT} fotos por acta. Todas están en los '
-            'paquetes probatorios de las dos.', s, 'grey',
+            f'De este punto solo se comparan {MAX_PAIRS_PER_POINT} fotos por acta.', s, 'grey',
         ))
     return flowables
 
@@ -532,7 +566,7 @@ def _comparison_section(inspeccion, comparison, evidencias, numeros, s):
         ev.pk: ev for ev in Evidencia.objects.filter(
             pk__in=wanted, inspeccion_id=comparison.baseline_id,
             inspeccion__propiedad__owner_id=inspeccion.propiedad.owner_id,
-        ).only('pk', 'foto', 'tsa_timestamp')
+        ).only('pk', 'foto', 'tsa_token')
     }
     new = {ev.pk: ev for ev in evidencias}
     for pair in shown:
@@ -540,7 +574,7 @@ def _comparison_section(inspeccion, comparison, evidencias, numeros, s):
     if len(damaged) > len(shown):
         flowables.append(_p(
             f'Puntos con daño que no se comparan aquí: {len(damaged) - len(shown)}, para no alargar el acta. '
-            'Están en la primera página, en el checklist y en los paquetes probatorios de las dos.', s, 'grey',
+            'Están en la primera página y en el checklist.', s, 'grey',
         ))
     rows = [(pair.after, _state_before(pair.before), _resultado_para_acta(pair.after.result)) for pair in changed]
     rows += [(point, _state_before(point), 'este punto ya no figura') for point in comparison.removed]
@@ -554,10 +588,11 @@ def _comparison_section(inspeccion, comparison, evidencias, numeros, s):
             ], [CONTENT_W - 9 * cm, 4.5 * cm, 4.5 * cm], s),
         ]
     if not damaged and not rows:
-        flowables.append(_p('Ningún punto cambió de resultado y esta acta no declara daños.', s))
-    elif shown:
+        flowables.append(_p('Según lo sellado, ningún punto cambió de resultado y esta inspección no declara daños.', s))
+    elif old:
         flowables += [Spacer(1, 6), _p(
-            f'Las fotos del acta {number} son copias reducidas; las originales están en su paquete probatorio.', s, 'grey',
+            f'Las fotos del acta {number} son copias reducidas. Las originales pertenecen a esa inspección, no a esta.',
+            s, 'grey',
         )]
     return flowables
 
@@ -840,6 +875,11 @@ def _verify_section(inspeccion, s):
         _p(inspeccion.clave_verificacion, s, 'mono'),
         Spacer(1, 4),
     ]
+    if s['baseline_changed']:
+        story.append(_p(
+            '<b>Atención: el archivo de alguna foto del acta de referencia no es el que se selló.</b> Está '
+            'señalada en la comparación.', s, 'warning',
+        ))
     version, selladas, diferencias = _estado_sellado(inspeccion)
     if version is None:
         story.append(_p(
@@ -934,12 +974,15 @@ def build_story(inspeccion, s):
     evidencias = list(inspeccion.evidencias.select_related('punto__estancia').order_by('pk'))
     numeros = {ev.pk: numero for numero, ev in enumerate(evidencias, start=1)}
 
+    s['sealed'] = _sealed_hashes(inspeccion)
     # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella
     tarjetas = [f for ev in evidencias for f in _photo_card(ev, numeros[ev.pk], s)]
 
     from .comparison import compare_with_baseline
 
     comparison = compare_with_baseline(inspeccion)
+    # También antes que la portada, por lo mismo
+    compared = _comparison_section(inspeccion, comparison, evidencias, numeros, s)
     marca = _brand_section(_client_brand(inspeccion), s)
     story = [
         *marca,
@@ -948,7 +991,7 @@ def build_story(inspeccion, s):
         *_verify_section(inspeccion, s),
     ]
     checklist = [
-        *_comparison_section(inspeccion, comparison, evidencias, numeros, s),
+        *compared,
         *_seccion_checklist(inspeccion, s, numeros),
     ]
     if checklist:

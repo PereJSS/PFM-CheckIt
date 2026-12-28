@@ -550,7 +550,7 @@ El PDF y `expediente.json` (`avisos_hora`) marcan la hora del dispositivo si es 
 
 | Archivo | Contenido |
 |---|---|
-| `informe_firmado.pdf` | Acta firmada (PAdES-B-T). En una salida con referencia, compara los puntos del checklist con lo sellado en la otra inspección y enseña las fotos de los daños lado a lado; las originales de la referencia están en su propio paquete |
+| `informe_firmado.pdf` | Acta firmada (PAdES-B-T). En una salida con referencia, compara los puntos del checklist con lo sellado en la otra inspección y enseña las fotos de los daños lado a lado; las originales de la referencia no van en este paquete |
 | `evidencias/NNN_ev{id}.*` | Foto original, con los mismos bytes que se sellaron |
 | `evidencias/NNN_ev{id}.tst` | Sello RFC 3161 de la foto (`TimeStampToken`), si lo tiene |
 | `evidencias/NNN_ev{id}.prueba.json` | Ruta de inclusión de la foto hasta la raíz del manifiesto |

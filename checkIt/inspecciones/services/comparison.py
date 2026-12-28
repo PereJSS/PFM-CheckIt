@@ -99,6 +99,11 @@ def _sealed_points(manifest):
     ]
 
 
+def _same_text(text):
+    """Solo sin mayúsculas ni espacios de más, que es lo que distingue una plantilla."""
+    return ' '.join(unicodedata.normalize('NFC', text).casefold().split())
+
+
 def _normalize(text):
     """Sin mayúsculas, tildes ni espacios de más: «Baño » y «baño» son la misma estancia."""
     decomposed = unicodedata.normalize('NFKD', text.casefold())
@@ -107,16 +112,20 @@ def _normalize(text):
 
 def _pair(after, before):
     """Por estancia y texto; los repetidos, por orden. Los puntos se copian de una plantilla que
-    pudo cambiar entre las dos: sus números no coinciden nunca."""
-    pending = defaultdict(deque)
-    for point in before:
-        pending[_normalize(point.room), _normalize(point.text)].append(point)
-    pairs = []
-    for point in after:
-        same = pending[_normalize(point.room), _normalize(point.text)]
-        pairs.append(PointPair(point, same.popleft() if same else None))
-    left = {point.point_id for points in pending.values() for point in points}
-    return tuple(pairs), tuple(point for point in before if point.point_id in left)
+    pudo cambiar entre las dos: sus números no coinciden nunca. Primero los de texto igual: «Baño»
+    y «Bano» pueden convivir en una plantilla, y no se deben cruzar."""
+    found, left = {}, list(before)
+    for key in (_same_text, _normalize):
+        pending = defaultdict(deque)
+        for point in left:
+            pending[key(point.room), key(point.text)].append(point)
+        for point in after:
+            same = pending[key(point.room), key(point.text)]
+            if same and point.point_id not in found:
+                found[point.point_id] = same.popleft()
+        used = {point.point_id for point in found.values()}
+        left = [point for point in before if point.point_id not in used]
+    return tuple(PointPair(point, found.get(point.point_id)) for point in after), tuple(left)
 
 
 def compare_with_baseline(inspeccion):

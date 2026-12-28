@@ -100,10 +100,18 @@ class ComparisonTest(_WithBaseline, TestCase):
         self._on_base(self._fill, {}, rooms=rooms)
         old = list(PuntoInspeccion.objects.filter(inspeccion=self.base).order_by('pk').values_list('pk', flat=True))
         self._on_base(self._seal)
-        self._fill({}, rooms={'Dormitorio': ['Comoda', 'Cómoda', 'Comodá']})
-        self._freeze()
-        result = self._compare()
-        self.assertEqual([p.before and p.before.point_id for p in result.pairs], [*old, None])
+        for texts, expected in (
+            (['Comodá', 'Còmoda', 'Cömoda'], [*old, None]),  # ninguno igual: por orden
+            (['Comoda', 'Cómoda'], old[::-1]),  # iguales, en otro orden: cada uno con el suyo
+            (['Comodá', 'Cómoda'], old[::-1]),  # el igual se empareja antes que el parecido
+            (['Cómoda'], old[:1]),  # y no se cambia por el parecido que sobra
+        ):
+            with self.subTest(texts):
+                self.insp = Inspeccion.objects.create(propiedad=self.prop, kind='CHECK_OUT', baseline=self.base)
+                self._fill({}, rooms={'Dormitorio': texts})
+                self._freeze()
+                result = self._compare()
+                self.assertEqual([p.before and p.before.point_id for p in result.pairs], expected)
 
     def test_uses_what_was_sealed_even_if_the_baseline_was_reopened_and_changed(self):
         self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})

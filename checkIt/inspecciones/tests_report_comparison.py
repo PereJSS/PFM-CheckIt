@@ -6,6 +6,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from propiedades.models import Propiedad
 
@@ -16,7 +17,8 @@ from .tests_comparison import _WithBaseline
 from .tests_report_design import _jpeg, _text, _walk
 
 NOT_SEALED = 'no es el que se selló'
-GONE = 'ya no está disponible'
+GONE = 'ya no está en esa inspección'
+ORIGINALS = 'Las originales pertenecen a esa inspección'
 
 
 class ReportComparisonTest(_WithBaseline, TestCase):
@@ -29,6 +31,10 @@ class ReportComparisonTest(_WithBaseline, TestCase):
         return [f for f in _walk(self.story)
                 if isinstance(f, pdf_generator.ReportPhoto) and f.drawHeight < pdf_generator.PAIR_H + 1]
 
+    def _comparison_text(self):
+        text = ' '.join(_text(self.story).split())
+        return text[text.index('Comparación con el acta'):text.index(' Checklist Plantilla')]
+
     def _number(self):
         return f'RPT-{self.base.pk:06d}'
 
@@ -40,6 +46,7 @@ class ReportComparisonTest(_WithBaseline, TestCase):
         self.assertIn(f'Antes (acta {self._number()}): OK Ahora: Daño', text)
         self.assertEqual(len(self._compared()), 2)
         self.assertIn('No dice cuándo ni quién causó un daño', text)
+        self.assertIn(ORIGINALS, text)
 
     def test_a_damage_that_was_already_there(self):
         self._both({'Encimera': 'DANO'}, {'Encimera': 'DANO'})
@@ -50,7 +57,8 @@ class ReportComparisonTest(_WithBaseline, TestCase):
         self._both({}, {'Horno': 'DANO'}, rooms={'Cocina': ['Encimera']})
         text = self._report()
         self.assertIn(f'En el acta {self._number()}: este punto no figura', text)
-        self.assertIn(f'Sin fotos de este punto en el acta {self._number()}', text)
+        self.assertIn(f'Sin fotos selladas de este punto en el acta {self._number()}', text)
+        self.assertNotIn(ORIGINALS, text)
         self.assertEqual(len(self._compared()), 1)
 
     def test_other_changes_go_in_a_table_without_photos(self):
@@ -68,7 +76,7 @@ class ReportComparisonTest(_WithBaseline, TestCase):
 
     def test_no_changes(self):
         self._both({'Encimera': 'OK'}, {'Encimera': 'OK'})
-        self.assertIn('Ningún punto cambió de resultado', self._report())
+        self.assertIn('Según lo sellado, ningún punto cambió de resultado', self._report())
 
     def test_never_shows_the_free_text_of_the_baseline(self):
         self._both({'Encimera': 'DANO'}, {'Encimera': 'DANO'}, notes={'Encimera': 'Lo rompió Fulano'})
@@ -104,15 +112,66 @@ class ReportComparisonTest(_WithBaseline, TestCase):
             self._replace_file(evidencia, _jpeg(size=(800, 600)))
         with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
             text = self._report()
-        self.assertEqual(text.count(NOT_SEALED), 2)
+        self.assertEqual(self._comparison_text().count(NOT_SEALED), 2)
         self.assertEqual(self._compared(), [])
+        self.assertNotIn('sello TSA', self._comparison_text())
+
+    def _cover(self):
+        text = self._report()
+        return text[:text.index('Comparación con el acta')]
+
+    def test_a_replaced_file_of_the_baseline_is_warned_on_the_first_page(self):
+        old, _ = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        self.assertNotIn('Atención', self._cover())
+        self._replace_file(old['Encimera'], _jpeg(size=(800, 600)))
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            self.assertIn('alguna foto del acta de referencia no es el que se selló', self._cover())
+
+    def test_a_replaced_file_and_hash_of_this_inspection_is_warned_on_the_first_page(self):
+        _, new = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        self._replace_file(new['Encimera'], _jpeg(size=(800, 600)))
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            cover = self._cover()
+        self.assertIn('el archivo de alguna foto no coincide con lo sellado', cover)
+        text = ' '.join(_text(self.story).split())
+        self.assertIn('no coincide con su huella', text)  # la ficha
+        self.assertIn(f"la huella de la evidencia {new['Encimera'].pk}", text)  # el anexo
+
+    def test_the_time_is_the_one_in_the_seal_and_not_the_stored_one(self):
+        old, new = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        Evidencia.objects.filter(pk=old['Encimera'].pk).update(
+            tsa_token=b'sello', tsa_timestamp=timezone.now().replace(year=2001),
+        )
+        with mock.patch.object(pdf_generator, 'sealed_time', return_value='2026-12-01T09:30:00+00:00'), \
+                mock.patch.object(pdf_generator, 'huella_sellada', side_effect=[old['Encimera'].hash_sha256, 'f' * 64]):
+            self._report()
+            text = self._comparison_text()
+            self._report()
+            self.assertIn('sello TSA no corresponde a esta foto', self._comparison_text())
+        self.assertIn(pdf_generator._datetime(parse_datetime('2026-12-01T09:30:00+00:00')), text)
+        self.assertNotIn('2001', text)
+        self.assertIn('sello TSA pendiente', text)  # la de ahora, sin sello
+        # Un sello que no se puede leer no impide el acta ni enseña la hora guardada
+        self._report()
+        self.assertIn('sello TSA ilegible', self._comparison_text())
+        self.assertNotIn('2001', self._comparison_text())
+
+    def test_a_storage_failure_is_not_told_as_a_deleted_photo(self):
+        self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        with mock.patch.object(pdf_generator, '_leer_foto', return_value=None):
+            text = self._report()
+        self.assertEqual(text.count('no se pudo leer al generar este informe'), 2)
+        self.assertNotIn(GONE, text)
 
     def test_a_photo_deleted_after_reopening_the_baseline(self):
         old, _ = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
         reabrir_manifiesto(self.base.pk)
         Evidencia.objects.filter(pk=old['Encimera'].pk).delete()
         text = self._report()
-        self.assertIn(f'Foto sellada, pero su archivo {GONE}', text)
+        self.assertIn(f'Foto sellada que {GONE}', text)
+        # Ni sello pendiente, ni originales que prometer si no se enseña ninguna
+        self.assertNotIn(f'Acta {self._number()} · sello TSA', text)
+        self.assertNotIn(ORIGINALS, text)
         self.assertEqual(len(self._compared()), 1)
 
     def test_a_photo_moved_to_another_client_is_not_shown(self):
@@ -122,7 +181,7 @@ class ReportComparisonTest(_WithBaseline, TestCase):
         other = Inspeccion.objects.create(propiedad=flat)
         Evidencia.objects.filter(pk=old['Encimera'].pk).update(inspeccion=other, punto=None)
         text = self._report()
-        self.assertIn(f'su archivo {GONE}', text)
+        self.assertIn(GONE, text)
         self.assertEqual(len(self._compared()), 1)
 
     def test_an_unreadable_photo_does_not_break_the_report(self):
