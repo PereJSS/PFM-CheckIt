@@ -11,11 +11,13 @@ import logging
 import unicodedata
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from datetime import datetime
 
 from django.utils.dateparse import parse_datetime
 
 from ..models import Inspeccion
 from . import merkle
+from .manifiesto import leer_manifiesto
 from .verificador_paquete import hoja_de_checklist, hojas_del_manifiesto, inspection_data, version_de
 
 logger = logging.getLogger(__name__)
@@ -51,12 +53,21 @@ class PointPair:
 
 
 @dataclass(frozen=True)
+class BaselineSeal:
+    """Lo que el anexo del acta dice del sello de la referencia. Sin su manifiesto, que lleva notas."""
+    version: int | None  # None: no se puede leer
+    sealed_at: datetime | None
+    reopened: bool
+
+
+@dataclass(frozen=True)
 class Comparison:
     """`problem` dice por qué no se puede comparar; entonces no hay puntos."""
     baseline_id: int
     problem: str | None = None
     pairs: tuple[PointPair, ...] = ()
     removed: tuple[SealedPoint, ...] = ()  # solo figuran en la referencia
+    seal: BaselineSeal | None = None  # None: esa versión ya no está
 
 
 def find_sealed_root(inspeccion_id, owner_id, root):
@@ -73,6 +84,14 @@ def find_sealed_root(inspeccion_id, owner_id, root):
         if archived.get('raiz') == root:
             return archived.get('manifiesto'), parse_datetime(archived.get('tsa_timestamp') or ''), True
     return None
+
+
+def baseline_seal(found):
+    """BaselineSeal de lo que devuelve `find_sealed_root`."""
+    if found is None:
+        return None
+    manifest, sealed_at, reopened = found
+    return BaselineSeal(leer_manifiesto(manifest)[0], sealed_at, reopened)
 
 
 def _gives_root(manifest, root):
@@ -139,14 +158,17 @@ def compare_with_baseline(inspeccion):
     if not baseline:
         return None
 
+    seal = None
+
     def impossible(problem):
-        return Comparison(baseline['inspeccion'], problem=problem)
+        return Comparison(baseline['inspeccion'], problem=problem, seal=seal)
 
     if baseline['raiz'] is None:
         return impossible(NO_ROOT)
     found = find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, baseline['raiz'])
     if found is None:
         return impossible(NOT_AVAILABLE)
+    seal = baseline_seal(found)
     old_manifest = found[0]
     if not _gives_root(old_manifest, baseline['raiz']):
         logger.error(
@@ -167,4 +189,4 @@ def compare_with_baseline(inspeccion):
     if before is None:
         return impossible(NO_BASELINE_CHECKLIST)
     pairs, removed = _pair(after, before)
-    return Comparison(baseline['inspeccion'], pairs=pairs, removed=removed)
+    return Comparison(baseline['inspeccion'], pairs=pairs, removed=removed, seal=seal)

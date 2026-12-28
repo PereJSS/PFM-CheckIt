@@ -2,6 +2,7 @@
 import io
 import re
 
+from celery.exceptions import SoftTimeLimitExceeded
 from PIL import Image, ImageOps
 
 # Decodificar una foto ocupa según sus píxeles, no según su archivo: una de 1 MB puede pedir
@@ -118,7 +119,8 @@ def load_photo(data):
                 raise InvalidPhoto('EXIF demasiado grande')
             original.thumbnail((MAX_PHOTO_SIDE, MAX_PHOTO_SIDE))
             photo = ImageOps.exif_transpose(original).convert('RGB')
-    except InvalidPhoto:
+    except (InvalidPhoto, SoftTimeLimitExceeded):
+        # El límite de tiempo de una tarea no dice nada de la foto
         raise
     except Image.DecompressionBombError as exc:
         raise PhotoTooLarge() from exc

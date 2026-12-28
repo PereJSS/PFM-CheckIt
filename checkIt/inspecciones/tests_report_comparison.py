@@ -2,6 +2,7 @@
 import hashlib
 from unittest import mock
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
@@ -11,7 +12,7 @@ from django.utils.dateparse import parse_datetime
 from propiedades.models import Propiedad
 
 from .models import Evidencia, Inspeccion
-from .services import pdf_generator
+from .services import comparison, pdf_generator
 from .services.manifiesto import reabrir_manifiesto
 from .tests_comparison import _WithBaseline
 from .tests_report_design import _jpeg, _text, _walk
@@ -136,6 +137,36 @@ class ReportComparisonTest(_WithBaseline, TestCase):
         text = ' '.join(_text(self.story).split())
         self.assertIn('no coincide con su huella', text)  # la ficha
         self.assertIn(f"la huella de la evidencia {new['Encimera'].pk}", text)  # el anexo
+
+    def test_an_altered_manifest_does_not_blame_a_genuine_photo(self):
+        self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        manifest = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.insp.pk)
+        next(leaf for leaf in manifest['hojas'] if leaf['tipo'] == 'foto')['sha256'] = 'a' * 64
+        Inspeccion.objects.filter(pk=self.insp.pk).update(manifiesto=manifest)
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            text = self._report()
+        self.assertNotIn('no coincide con su huella', text)
+        self.assertNotIn('el archivo de alguna foto', text)
+        self.assertIn('lo que muestra esta acta ya no coincide con lo sellado', text)
+
+    def test_each_photo_and_the_baseline_are_read_once(self):
+        old, new = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        with mock.patch.object(pdf_generator, '_leer_foto', wraps=pdf_generator._leer_foto) as read, \
+                mock.patch.object(comparison, 'find_sealed_root', wraps=comparison.find_sealed_root) as find:
+            self._report()
+        self.assertCountEqual(
+            [call.args[0].pk for call in read.call_args_list], [old['Encimera'].pk, new['Encimera'].pk],
+        )
+        self.assertEqual(find.call_count, 1)
+        self.assertEqual(len(self._compared()), 2)
+
+    def test_the_time_limit_stops_the_report(self):
+        # Es una Exception: tragarla dejaría firmada un acta con fotos «ilegibles»
+        self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})
+        for target in ('django.db.models.fields.files.FieldFile.open', 'core.images.Image.open'):
+            with self.subTest(target), mock.patch(target, side_effect=SoftTimeLimitExceeded()):
+                with self.assertRaises(SoftTimeLimitExceeded):
+                    self._report()
 
     def test_the_time_is_the_one_in_the_seal_and_not_the_stored_one(self):
         old, new = self._both({'Encimera': 'OK'}, {'Encimera': 'DANO'})

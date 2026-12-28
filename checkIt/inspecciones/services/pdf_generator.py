@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import localtime, now as tz_now
@@ -98,6 +99,8 @@ def _styles():
         'changed': [],
         'baseline_changed': [],
         'sealed': {},
+        'to_compare': set(),
+        'pair_photos': {},
     }
 
 
@@ -154,6 +157,9 @@ def _leer_foto(evidencia):
     try:
         with evidencia.foto.open('rb') as f:
             return io.BytesIO(f.read())
+    except SoftTimeLimitExceeded:
+        # Seguir firmaría un acta con fotos que «no se pudieron leer»
+        raise
     except Exception:  # nosec B110 — el informe se genera igual, con un aviso en su lugar
         return None
 
@@ -204,14 +210,16 @@ def _nota_para_tabla(texto):
 
 
 def _sealed_hashes(inspeccion):
-    """Huella sellada de cada foto, por id. Vacío si no hay manifiesto legible."""
+    """Huella sellada de cada foto, por id. Vacío si no hay manifiesto legible o no da la raíz
+    sellada: con uno alterado se acusaría a una foto auténtica."""
+    from . import merkle
     from .manifiesto import leer_manifiesto
-    from .verificador_paquete import tiene_foto
+    from .verificador_paquete import hojas_del_manifiesto, tiene_foto
 
     if not inspeccion.manifiesto_raiz:
         return {}
     version, _ = leer_manifiesto(inspeccion.manifiesto)
-    if version is None:
+    if version is None or merkle.raiz(hojas_del_manifiesto(inspeccion.manifiesto)).hex() != inspeccion.manifiesto_raiz:
         return {}
     return {h.get('evidencia'): h['sha256'] for h in inspeccion.manifiesto['hojas'] if tiene_foto(h, version)}
 
@@ -431,7 +439,10 @@ def _photo_image(evidencia, s):
         salida = io.BytesIO()
         copia.save(salida, 'JPEG', quality=85)
         escala = min(PHOTO_W / copia.width, PHOTO_H / copia.height)
-        return [ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala), *avisos]
+        foto = ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala)
+        if not avisos and evidencia.pk in s['to_compare']:
+            s['pair_photos'][evidencia.pk] = _pair_photo(copia)
+        return [foto, *avisos]
     except PhotoTooLarge:
         return [aviso('demasiado grande'), *avisos]
     except InvalidPhoto:
@@ -444,6 +455,28 @@ def _photo_image(evidencia, s):
 MAX_PAIRS_PER_POINT = 2
 MAX_COMPARED_POINTS = 15
 _PAIR_PIXELS = 700  # unos 215 ppp al ancho de la celda
+
+def _damaged_pairs(comparison):
+    return [pair for pair in comparison.pairs if pair.after.result == 'DANO']
+
+
+def _photos_to_compare(comparison):
+    """Las de esta inspección que saldrán en la comparación: se preparan con su ficha, sin leerlas otra vez."""
+    if comparison is None:
+        return set()
+    return {
+        photo.evidencia_id for pair in _damaged_pairs(comparison)[:MAX_COMPARED_POINTS]
+        for photo in pair.after.photos[:MAX_PAIRS_PER_POINT]
+    }
+
+
+def _pair_photo(copy):
+    copy.thumbnail((_PAIR_PIXELS, _PAIR_PIXELS))
+    out = io.BytesIO()
+    copy.save(out, 'JPEG', quality=75)
+    scale = min(PAIR_W / copy.width, PAIR_H / copy.height)
+    return ReportPhoto(out.getvalue(), copy.width * scale, copy.height * scale)
+
 
 def _state_before(point):
     if point is None:
@@ -467,6 +500,8 @@ def _seal_time(evidencia, sha256):
 def _sealed_photo_image(sealed, evidencia, s, changed):
     """La foto de la comparación, solo si el archivo guardado da la huella sellada: aquí se afirma
     cómo estaba algo, y otra foto diría otra cosa. Si no la da, la apunta en `changed`."""
+    if sealed.evidencia_id in s['pair_photos']:
+        return s['pair_photos'][sealed.evidencia_id]  # su ficha ya la comprobó con la huella sellada
     data = _leer_foto(evidencia)
     if data is None:
         return _p('Foto sellada, pero no se pudo leer al generar este informe.', s, 'warning')
@@ -478,11 +513,7 @@ def _sealed_photo_image(sealed, evidencia, s, changed):
         copy, _ = load_photo(data.getvalue())
     except InvalidPhoto:
         return _p('Este informe no puede mostrar la foto (formato no compatible o demasiado grande).', s, 'warning')
-    copy.thumbnail((_PAIR_PIXELS, _PAIR_PIXELS))
-    out = io.BytesIO()
-    copy.save(out, 'JPEG', quality=75)
-    scale = min(PAIR_W / copy.width, PAIR_H / copy.height)
-    return ReportPhoto(out.getvalue(), copy.width * scale, copy.height * scale)
+    return _pair_photo(copy)
 
 
 def _compared_photo(sealed, evidencias, label, s, changed):
@@ -550,7 +581,7 @@ def _comparison_section(inspeccion, comparison, evidencias, numeros, s):
     if comparison.problem:
         return [title, _p(f'No se puede comparar punto por punto: {comparison.problem}.', s)]
 
-    damaged = [pair for pair in comparison.pairs if pair.after.result == 'DANO']
+    damaged = _damaged_pairs(comparison)
     changed = [
         pair for pair in comparison.pairs
         if pair.after.result != 'DANO' and (pair.before is None or pair.before.result != pair.after.result)
@@ -669,10 +700,9 @@ def _sealed_baseline(inspeccion):
     return sealed and sealed['baseline']
 
 
-def _baseline_section(inspeccion, s):
+def _baseline_section(inspeccion, s, comparison=None):
     """Con qué inspección se compara, según lo sellado, y qué no prueba esa referencia."""
-    from .comparison import find_sealed_root
-    from .manifiesto import leer_manifiesto
+    from .comparison import baseline_seal, find_sealed_root
 
     baseline = _sealed_baseline(inspeccion)
     if not baseline:
@@ -686,26 +716,27 @@ def _baseline_section(inspeccion, s):
         ))
     else:
         rows.append(['Raíz SHA-256 de la referencia', root])
-        found = find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, root)
-        if found is None:
+        seal = comparison.seal if comparison else baseline_seal(
+            find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, root),
+        )
+        if seal is None:
             notes.append((
                 'Esa versión de la inspección de referencia ya no está disponible en esta cuenta. Solo se puede '
                 'comprobar con su paquete probatorio, si alguien lo conserva.', 'warning',
             ))
         else:
-            manifest, sealed_at, reopened = found
-            rows.append(['Sello de su raíz', _datetime(sealed_at) if sealed_at else '—'])
+            rows.append(['Sello de su raíz', _datetime(seal.sealed_at) if seal.sealed_at else '—'])
             notes.append((
                 'La raíz identifica lo que contenía la inspección de referencia al completar esta. Para '
                 f'comprobarlo hace falta el paquete probatorio del acta {number}.', 'grey',
             ))
-            if reopened:
+            if seal.reopened:
                 notes.append((
                     'La inspección de referencia se reabrió después. La raíz sellada es la que tenía al completar '
                     'esta: ese contenido va en la carpeta manifiestos_anteriores de su paquete.', 'grey',
                 ))
             # Uno que no se puede leer tampoco prueba de qué inspección es
-            if (leer_manifiesto(manifest)[0] or 1) < 3:
+            if (seal.version or 1) < 3:
                 notes.append((
                     'La referencia se selló con un formato anterior: sus datos no llevan sellados su número ni su '
                     'propiedad. Que sean de esta propiedad lo dice CheckIt, no el sello de la referencia.', 'warning',
@@ -777,6 +808,8 @@ def _logo_image(brand):
         datos.seek(0)
         escala = min(LOGO_W / ancho, LOGO_H / alto)
         return Image(datos, width=ancho * escala, height=alto * escala, mask='auto', hAlign='LEFT')
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         logger.error('El logotipo del cliente %s no se puede leer: el acta sale sin él', brand.user_id)
         return None
@@ -974,13 +1007,14 @@ def build_story(inspeccion, s):
     evidencias = list(inspeccion.evidencias.select_related('punto__estancia').order_by('pk'))
     numeros = {ev.pk: numero for numero, ev in enumerate(evidencias, start=1)}
 
-    s['sealed'] = _sealed_hashes(inspeccion)
-    # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella
-    tarjetas = [f for ev in evidencias for f in _photo_card(ev, numeros[ev.pk], s)]
-
     from .comparison import compare_with_baseline
 
     comparison = compare_with_baseline(inspeccion)
+    s['sealed'] = _sealed_hashes(inspeccion)
+    s['to_compare'] = _photos_to_compare(comparison)
+    # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella
+    tarjetas = [f for ev in evidencias for f in _photo_card(ev, numeros[ev.pk], s)]
+
     # También antes que la portada, por lo mismo
     compared = _comparison_section(inspeccion, comparison, evidencias, numeros, s)
     marca = _brand_section(_client_brand(inspeccion), s)
@@ -1015,7 +1049,7 @@ def build_story(inspeccion, s):
         _p('Para quien tenga que comprobar la integridad: peritos, aseguradoras y abogados.', s, 'grey'),
         *_hashes_section(evidencias, s),
         *_seccion_manifiesto(inspeccion, s),
-        *_baseline_section(inspeccion, s),
+        *_baseline_section(inspeccion, s, comparison),
         *_signature_section(s),
     ]
     if marca:
