@@ -583,7 +583,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 'mensaje': drf_serializers.CharField(),
             }),
             403: OpenApiResponse(description='Solo el administrador propietario'),
-            404: OpenApiResponse(description='La inspección no existe'),
+            404: OpenApiResponse(description='La inspección no existe o es de otro cliente'),
             503: OpenApiResponse(description='No se pudo encolar la generación (broker no disponible)'),
         },
         description='Con 202, consultar `claim-report-status` hasta `pdf_listo` y volver a pedir el PDF.',
@@ -591,7 +591,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='claim-report')
     def claim_report(self, request, pk=None):
         usuario = request.user
-        inspeccion = get_object_or_404(Inspeccion, pk=pk)
+        # get_object filtra por rol: una inspección ajena da 404, no 403
+        inspeccion = self.get_object()
         can_download = (
             _is_admin_user(usuario)
             and getattr(inspeccion.propiedad.owner, 'pk', None) == usuario.pk
@@ -660,13 +661,14 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 'pdf_listo': drf_serializers.BooleanField(),
             }),
             403: OpenApiResponse(description='Solo el administrador propietario'),
-            404: OpenApiResponse(description='La inspección no existe'),
+            404: OpenApiResponse(description='La inspección no existe o es de otro cliente'),
         },
     )
     @action(detail=True, methods=['get'], url_path='claim-report-status')
     def claim_report_status(self, request, pk=None):
         usuario = request.user
-        inspeccion = get_object_or_404(Inspeccion, pk=pk)
+        # get_object filtra por rol: una inspección ajena da 404, no 403
+        inspeccion = self.get_object()
         can_download = (
             _is_admin_user(usuario)
             and getattr(inspeccion.propiedad.owner, 'pk', None) == usuario.pk

@@ -490,6 +490,8 @@ Generado el {timezone.now().strftime('%Y-%m-%d %H:%M %Z')}
 
 QUÉ CONTIENE
 - informe_firmado.pdf: el acta de la inspección, firmada (PAdES con sello de tiempo).
+  Si se compara con otra inspección, puede enseñar copias reducidas de fotos de aquella.
+  Las originales no van en este paquete: pertenecen a esa otra inspección.
 - evidencias/: cada foto tal como se subió, su sello de tiempo (.tst) si lo tiene y
   su prueba de inclusión en el manifiesto (.prueba.json).
 {textos['manifiesto']}

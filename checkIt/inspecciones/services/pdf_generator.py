@@ -4,10 +4,12 @@ import logging
 import os
 import tempfile
 import unicodedata
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import localtime, now as tz_now
@@ -35,7 +37,8 @@ from reportlab.platypus.doctemplate import LayoutError
 
 from core.images import InvalidPhoto, PhotoTooLarge, load_photo
 
-from ..models import Inspeccion, caracter_prohibido_en_descripcion
+from ..models import Evidencia, Inspeccion, caracter_prohibido_en_descripcion
+from .verificador_paquete import huella_sellada, sealed_time
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,9 @@ TOP_MARGIN = 2.1 * cm
 BRAND_WIDTH = 3 * cm
 CONTENT_W = PAGE_W - 2 * MARGIN
 PHOTO_W, PHOTO_H = 8.6 * cm, 7.4 * cm
+# Comparación: dos fotos por fila
+PAIR_GAP = 0.5 * cm
+PAIR_W, PAIR_H = (CONTENT_W - PAIR_GAP) / 2, 6 * cm
 LOGO_W, LOGO_H = 5.2 * cm, 1.7 * cm
 
 # Inter (OFL) va incrustada: la Helvetica del PDF no tiene griego, cirílico ni «□»
@@ -91,6 +97,10 @@ def _styles():
         'figure': ParagraphStyle('figure', parent=bold, fontSize=17, leading=21),
         'missing': set(),
         'changed': [],
+        'baseline_changed': [],
+        'sealed': {},
+        'to_compare': set(),
+        'pair_photos': {},
     }
 
 
@@ -147,6 +157,9 @@ def _leer_foto(evidencia):
     try:
         with evidencia.foto.open('rb') as f:
             return io.BytesIO(f.read())
+    except SoftTimeLimitExceeded:
+        # Seguir firmaría un acta con fotos que «no se pudieron leer»
+        raise
     except Exception:  # nosec B110 — el informe se genera igual, con un aviso en su lugar
         return None
 
@@ -194,6 +207,21 @@ def _nota_para_tabla(texto):
     entre páginas y cientos de saltos harían imposible generar el acta (LayoutError)."""
     lineas = [linea.strip() for linea in (texto or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')]
     return _descripcion_para_acta(' / '.join(linea for linea in lineas if linea))
+
+
+def _sealed_hashes(inspeccion):
+    """Huella sellada de cada foto, por id. Vacío si no hay manifiesto legible o no da la raíz
+    sellada: con uno alterado se acusaría a una foto auténtica."""
+    from . import merkle
+    from .manifiesto import leer_manifiesto
+    from .verificador_paquete import hojas_del_manifiesto, tiene_foto
+
+    if not inspeccion.manifiesto_raiz:
+        return {}
+    version, _ = leer_manifiesto(inspeccion.manifiesto)
+    if version is None or merkle.raiz(hojas_del_manifiesto(inspeccion.manifiesto)).hex() != inspeccion.manifiesto_raiz:
+        return {}
+    return {h.get('evidencia'): h['sha256'] for h in inspeccion.manifiesto['hojas'] if tiene_foto(h, version)}
 
 
 def _estado_sellado(inspeccion):
@@ -289,8 +317,9 @@ def _seccion_checklist(inspeccion, s, numeros):
     return flowables
 
 
-def _damages_section(inspeccion, s, numeros):
-    """Los daños del checklist, para la primera página. Sin daños, nada."""
+def _damages_section(inspeccion, s, numeros, comparison=None):
+    """Los daños del checklist, para la primera página, y cómo estaba cada punto en la inspección de
+    referencia si se puede comparar. Sin daños, nada."""
     from .checklist import checklist_canonico
 
     datos = checklist_canonico(inspeccion)
@@ -301,12 +330,19 @@ def _damages_section(inspeccion, s, numeros):
     ]
     if not danos:
         return []
+    before = {pair.after.point_id: pair.before for pair in comparison.pairs} if comparison else {}
     filas = []
     for estancia, punto in danos:
         texto = f"<b>{_corto_para_acta(estancia)} · {_corto_para_acta(punto['texto'])}</b>"
         nota = _nota_para_tabla(punto['nota'])
+        lineas = [texto, nota] if nota else [texto]
+        if punto['id'] in before:
+            lineas.append(
+                f'<font color="#475569">En el acta {_report_number(comparison.baseline_id)}:</font> '
+                f"{_state_before(before[punto['id']])}"
+            )
         filas.append([
-            _p(f'{texto}<br/>{nota}' if nota else texto, s),
+            _p('<br/>'.join(lineas), s),
             _p(f"Fotos: {_photo_refs(punto, numeros) or 'ninguna'}", s, 'grey'),
         ])
     tabla = Table(filas, colWidths=[CONTENT_W - 4.5 * cm, 4.5 * cm], splitInRow=1)
@@ -389,7 +425,8 @@ def _photo_image(evidencia, s):
     if datos is None:
         return aviso('archivo no disponible')
     avisos = []
-    huella = (evidencia.hash_sha256 or '').strip().lower()
+    # La sellada manda: quien cambia el archivo puede cambiar también la columna
+    huella = s['sealed'].get(evidencia.pk) or (evidencia.hash_sha256 or '').strip().lower()
     if huella and hashlib.sha256(datos.getvalue()).hexdigest() != huella:
         logger.error('La foto guardada de la evidencia %s no coincide con su huella', evidencia.pk)
         s['changed'].append(evidencia.pk)
@@ -402,12 +439,197 @@ def _photo_image(evidencia, s):
         salida = io.BytesIO()
         copia.save(salida, 'JPEG', quality=85)
         escala = min(PHOTO_W / copia.width, PHOTO_H / copia.height)
-        return [ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala), *avisos]
+        foto = ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala)
+        if not avisos and evidencia.pk in s['to_compare']:
+            s['pair_photos'][evidencia.pk] = _pair_photo(copia)
+        return [foto, *avisos]
     except PhotoTooLarge:
         return [aviso('demasiado grande'), *avisos]
     except InvalidPhoto:
         logger.warning('Foto de la evidencia %s no compatible con el acta', evidencia.pk)
         return [aviso('formato no compatible'), *avisos]
+
+
+# Topes de la comparación: cada foto se lee del almacén y se decodifica, en el mismo proceso y con
+# el mismo plazo que el resto del acta
+MAX_PAIRS_PER_POINT = 2
+MAX_COMPARED_POINTS = 15
+_PAIR_PIXELS = 700  # unos 215 ppp al ancho de la celda
+
+def _damaged_pairs(comparison):
+    return [pair for pair in comparison.pairs if pair.after.result == 'DANO']
+
+
+def _photos_to_compare(comparison):
+    """Las de esta inspección que saldrán en la comparación: se preparan con su ficha, sin leerlas otra vez."""
+    if comparison is None:
+        return set()
+    return {
+        photo.evidencia_id for pair in _damaged_pairs(comparison)[:MAX_COMPARED_POINTS]
+        for photo in pair.after.photos[:MAX_PAIRS_PER_POINT]
+    }
+
+
+def _pair_photo(copy):
+    copy.thumbnail((_PAIR_PIXELS, _PAIR_PIXELS))
+    out = io.BytesIO()
+    copy.save(out, 'JPEG', quality=75)
+    scale = min(PAIR_W / copy.width, PAIR_H / copy.height)
+    return ReportPhoto(out.getvalue(), copy.width * scale, copy.height * scale)
+
+
+def _state_before(point):
+    if point is None:
+        return 'este punto no figura'
+    return 'ya constaba un daño' if point.result == 'DANO' else _resultado_para_acta(point.result)
+
+
+def _seal_time(evidencia, sha256):
+    """La hora que lleva el propio sello de esa huella, no la columna, que es un dato aparte."""
+    if not evidencia.tsa_token:
+        return 'pendiente'
+    try:
+        token = bytes(evidencia.tsa_token)
+        if huella_sellada(token) != sha256:
+            return 'no corresponde a esta foto'
+        return _datetime(parse_datetime(sealed_time(token)))
+    except ValueError:
+        return 'ilegible'
+
+
+def _sealed_photo_image(sealed, evidencia, s, changed):
+    """La foto de la comparación, solo si el archivo guardado da la huella sellada: aquí se afirma
+    cómo estaba algo, y otra foto diría otra cosa. Si no la da, la apunta en `changed`."""
+    if sealed.evidencia_id in s['pair_photos']:
+        return s['pair_photos'][sealed.evidencia_id]  # su ficha ya la comprobó con la huella sellada
+    data = _leer_foto(evidencia)
+    if data is None:
+        return _p('Foto sellada, pero no se pudo leer al generar este informe.', s, 'warning')
+    if hashlib.sha256(data.getvalue()).hexdigest() != sealed.sha256:
+        logger.error('La foto guardada de la evidencia %s no es la sellada: no se enseña', sealed.evidencia_id)
+        changed.append(sealed.evidencia_id)
+        return _p('El archivo guardado no es el que se selló: no se enseña.', s, 'warning')
+    try:
+        copy, _ = load_photo(data.getvalue())
+    except InvalidPhoto:
+        return _p('Este informe no puede mostrar la foto (formato no compatible o demasiado grande).', s, 'warning')
+    return _pair_photo(copy)
+
+
+def _compared_photo(sealed, evidencias, label, s, changed):
+    """Celda de una foto: la imagen, de qué acta sale y su hora de sello."""
+    if sealed is None:
+        return ''
+    evidencia = evidencias.get(sealed.evidencia_id)
+    if evidencia is None:
+        image = _p('Foto sellada que ya no está en esa inspección.', s, 'warning')
+    else:
+        image = _sealed_photo_image(sealed, evidencia, s, changed)
+        if sealed.evidencia_id not in changed:
+            # De un archivo que no es el sellado no se da hora: parecería la suya
+            label = f'{label} · sello TSA {_seal_time(evidencia, sealed.sha256)}'
+    return [image, Spacer(1, 3), _p(f'{label}<br/>Huella sellada {sealed.sha256[:16]}…', s, 'grey')]
+
+
+def _compared_point(pair, comparison, old, new, numeros, s):
+    """Un punto con daño: cómo constaba en cada acta y sus fotos, las de antes a la izquierda."""
+    number = _report_number(comparison.baseline_id)
+    before = pair.before.photos if pair.before else ()
+    after = pair.after.photos
+    rows = []
+    for left, right in list(zip_longest(before, after))[:MAX_PAIRS_PER_POINT]:
+        rows.append([
+            _compared_photo(left, old, f'Acta {number}', s, s['baseline_changed']),
+            '',
+            _compared_photo(right, new, f"Foto n.º {numeros.get(right.evidencia_id, '—')}" if right else '', s, s['changed']),
+        ])
+    # Sin ninguna foto en un lado, se dice: un hueco parecería un fallo
+    if rows and not before:
+        rows[0][0] = _p(f'Sin fotos selladas de este punto en el acta {number}.', s, 'grey')
+    if rows and not after:
+        rows[0][2] = _p('Sin fotos selladas de este punto en esta acta.', s, 'grey')
+    header = Table([[
+        _p(f'<b>Antes</b> (acta {number}): {_state_before(pair.before)}', s), '',
+        _p(f'<b>Ahora</b>: {_resultado_para_acta(pair.after.result)}', s),
+    ]], colWidths=[PAIR_W, PAIR_GAP, PAIR_W])
+    layout = TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0), ('TOPPADDING', (0, 0), (-1, -1), 3),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+    ])
+    header.setStyle(layout)
+    # Una tabla por fila: el título no se separa de la primera y ninguna se parte entre páginas
+    tables = [Table([row], colWidths=[PAIR_W, PAIR_GAP, PAIR_W]) for row in rows]
+    for table in tables:
+        table.setStyle(layout)
+    title = _p(f'{_corto_para_acta(pair.after.room)} · {_corto_para_acta(pair.after.text)}', s, 'h3')
+    flowables = [KeepTogether([title, header, *tables[:1]]), *tables[1:]]
+    hidden = max(len(before), len(after)) - MAX_PAIRS_PER_POINT
+    if hidden > 0:
+        flowables.append(_p(
+            f'De este punto solo se comparan {MAX_PAIRS_PER_POINT} fotos por acta.', s, 'grey',
+        ))
+    return flowables
+
+
+def _comparison_section(inspeccion, comparison, evidencias, numeros, s):
+    """Antes y después (#17): los puntos con daño, con sus fotos lado a lado, y los demás que cambiaron."""
+    if comparison is None:
+        return []
+    number = _report_number(comparison.baseline_id)
+    title = _p(f'Comparación con el acta {number}', s, 'h2')
+    if comparison.problem:
+        return [title, _p(f'No se puede comparar punto por punto: {comparison.problem}.', s)]
+
+    damaged = _damaged_pairs(comparison)
+    changed = [
+        pair for pair in comparison.pairs
+        if pair.after.result != 'DANO' and (pair.before is None or pair.before.result != pair.after.result)
+    ]
+    flowables = [title, _p(
+        'Diferencias entre lo que declararon los operarios en las dos inspecciones, según lo sellado en cada '
+        'una. No dice cuándo ni quién causó un daño, ni si hubo otra inspección entre medias.', s, 'grey',
+    )]
+    shown = damaged[:MAX_COMPARED_POINTS]
+    wanted = {photo.evidencia_id for pair in shown if pair.before for photo in pair.before.photos}
+    # Solo las de esa inspección y de este cliente, diga lo que diga el manifiesto
+    old = {
+        ev.pk: ev for ev in Evidencia.objects.filter(
+            pk__in=wanted, inspeccion_id=comparison.baseline_id,
+            inspeccion__propiedad__owner_id=inspeccion.propiedad.owner_id,
+        ).only('pk', 'foto', 'tsa_token')
+    }
+    new = {ev.pk: ev for ev in evidencias}
+    for pair in shown:
+        flowables += _compared_point(pair, comparison, old, new, numeros, s)
+    if len(damaged) > len(shown):
+        flowables.append(_p(
+            f'Puntos con daño que no se comparan aquí: {len(damaged) - len(shown)}, para no alargar el acta. '
+            'Están en la primera página y en el checklist.', s, 'grey',
+        ))
+    rows = [(pair.after, _state_before(pair.before), _resultado_para_acta(pair.after.result)) for pair in changed]
+    rows += [(point, _state_before(point), 'este punto ya no figura') for point in comparison.removed]
+    if rows:
+        flowables += [
+            _p('Otros cambios' if damaged else 'Cambios', s, 'h3'),
+            _data_table(('Punto', f'Acta {number}', 'Esta acta'), [
+                [_p(f'{_corto_para_acta(point.room)} · {_corto_para_acta(point.text)}', s), _p(_upper_first(was), s),
+                 _p(_upper_first(now), s)]
+                for point, was, now in rows
+            ], [CONTENT_W - 9 * cm, 4.5 * cm, 4.5 * cm], s),
+        ]
+    if not damaged and not rows:
+        flowables.append(_p('Según lo sellado, ningún punto cambió de resultado y esta inspección no declara daños.', s))
+    elif old:
+        flowables += [Spacer(1, 6), _p(
+            f'Las fotos del acta {number} son copias reducidas. Las originales pertenecen a esa inspección, no a esta.',
+            s, 'grey',
+        )]
+    return flowables
+
+
+def _upper_first(text):
+    return text[:1].upper() + text[1:]
 
 
 # Más líneas no caben al lado de la foto: una fila de Table no se parte entre páginas
@@ -478,25 +700,9 @@ def _sealed_baseline(inspeccion):
     return sealed and sealed['baseline']
 
 
-def _find_sealed_root(inspeccion_id, owner_id, root):
-    """(manifiesto, hora del sello, si se reabrió) de esa raíz en la inspección de referencia:
-    en el manifiesto vigente o en uno archivado. None si ya no está."""
-    row = Inspeccion.objects.filter(pk=inspeccion_id, propiedad__owner_id=owner_id).values(
-        'manifiesto', 'manifiesto_raiz', 'manifiesto_tsa_timestamp', 'manifiestos_anteriores',
-    ).first()
-    if row is None:
-        return None
-    if row['manifiesto_raiz'] == root:
-        return row['manifiesto'], row['manifiesto_tsa_timestamp'], False
-    for archived in row['manifiestos_anteriores'] or []:
-        if archived.get('raiz') == root:
-            return archived.get('manifiesto'), parse_datetime(archived.get('tsa_timestamp') or ''), True
-    return None
-
-
-def _baseline_section(inspeccion, s):
+def _baseline_section(inspeccion, s, comparison=None):
     """Con qué inspección se compara, según lo sellado, y qué no prueba esa referencia."""
-    from .manifiesto import leer_manifiesto
+    from .comparison import baseline_seal, find_sealed_root
 
     baseline = _sealed_baseline(inspeccion)
     if not baseline:
@@ -510,26 +716,27 @@ def _baseline_section(inspeccion, s):
         ))
     else:
         rows.append(['Raíz SHA-256 de la referencia', root])
-        found = _find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, root)
-        if found is None:
+        seal = comparison.seal if comparison else baseline_seal(
+            find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, root),
+        )
+        if seal is None:
             notes.append((
                 'Esa versión de la inspección de referencia ya no está disponible en esta cuenta. Solo se puede '
                 'comprobar con su paquete probatorio, si alguien lo conserva.', 'warning',
             ))
         else:
-            manifest, sealed_at, reopened = found
-            rows.append(['Sello de su raíz', _datetime(sealed_at) if sealed_at else '—'])
+            rows.append(['Sello de su raíz', _datetime(seal.sealed_at) if seal.sealed_at else '—'])
             notes.append((
                 'La raíz identifica lo que contenía la inspección de referencia al completar esta. Para '
                 f'comprobarlo hace falta el paquete probatorio del acta {number}.', 'grey',
             ))
-            if reopened:
+            if seal.reopened:
                 notes.append((
                     'La inspección de referencia se reabrió después. La raíz sellada es la que tenía al completar '
                     'esta: ese contenido va en la carpeta manifiestos_anteriores de su paquete.', 'grey',
                 ))
             # Uno que no se puede leer tampoco prueba de qué inspección es
-            if (leer_manifiesto(manifest)[0] or 1) < 3:
+            if (seal.version or 1) < 3:
                 notes.append((
                     'La referencia se selló con un formato anterior: sus datos no llevan sellados su número ni su '
                     'propiedad. Que sean de esta propiedad lo dice CheckIt, no el sello de la referencia.', 'warning',
@@ -601,6 +808,8 @@ def _logo_image(brand):
         datos.seek(0)
         escala = min(LOGO_W / ancho, LOGO_H / alto)
         return Image(datos, width=ancho * escala, height=alto * escala, mask='auto', hAlign='LEFT')
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         logger.error('El logotipo del cliente %s no se puede leer: el acta sale sin él', brand.user_id)
         return None
@@ -699,6 +908,11 @@ def _verify_section(inspeccion, s):
         _p(inspeccion.clave_verificacion, s, 'mono'),
         Spacer(1, 4),
     ]
+    if s['baseline_changed']:
+        story.append(_p(
+            '<b>Atención: el archivo de alguna foto del acta de referencia no es el que se selló.</b> Está '
+            'señalada en la comparación.', s, 'warning',
+        ))
     version, selladas, diferencias = _estado_sellado(inspeccion)
     if version is None:
         story.append(_p(
@@ -793,17 +1007,27 @@ def build_story(inspeccion, s):
     evidencias = list(inspeccion.evidencias.select_related('punto__estancia').order_by('pk'))
     numeros = {ev.pk: numero for numero, ev in enumerate(evidencias, start=1)}
 
+    from .comparison import compare_with_baseline
+
+    comparison = compare_with_baseline(inspeccion)
+    s['sealed'] = _sealed_hashes(inspeccion)
+    s['to_compare'] = _photos_to_compare(comparison)
     # Antes que la portada, que avisa si el archivo de alguna no coincide con su huella
     tarjetas = [f for ev in evidencias for f in _photo_card(ev, numeros[ev.pk], s)]
 
+    # También antes que la portada, por lo mismo
+    compared = _comparison_section(inspeccion, comparison, evidencias, numeros, s)
     marca = _brand_section(_client_brand(inspeccion), s)
     story = [
         *marca,
         *_summary_section(inspeccion, s, len(evidencias)),
-        *_damages_section(inspeccion, s, numeros),
+        *_damages_section(inspeccion, s, numeros, comparison),
         *_verify_section(inspeccion, s),
     ]
-    checklist = _seccion_checklist(inspeccion, s, numeros)
+    checklist = [
+        *compared,
+        *_seccion_checklist(inspeccion, s, numeros),
+    ]
     if checklist:
         story += [PageBreak(), *checklist, CondPageBreak(PHOTO_H + 3 * cm)]
     elif evidencias:
@@ -825,7 +1049,7 @@ def build_story(inspeccion, s):
         _p('Para quien tenga que comprobar la integridad: peritos, aseguradoras y abogados.', s, 'grey'),
         *_hashes_section(evidencias, s),
         *_seccion_manifiesto(inspeccion, s),
-        *_baseline_section(inspeccion, s),
+        *_baseline_section(inspeccion, s, comparison),
         *_signature_section(s),
     ]
     if marca:

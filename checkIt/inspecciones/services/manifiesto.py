@@ -174,7 +174,7 @@ def diferencias_con_lo_sellado(inspeccion):
     manifiesto = inspeccion.manifiesto
     if not inspeccion.manifiesto_raiz or leer_manifiesto(manifiesto)[0] not in (2, 3):
         return []
-    actuales = {evidencia_id: metadatos for evidencia_id, _, metadatos in _declarados(inspeccion)}
+    actuales = {evidencia_id: (sha256, metadatos) for evidencia_id, sha256, metadatos in _declarados(inspeccion)}
     diferencias = []
     sealed = inspection_data(manifiesto)
     if sealed is not None:
@@ -200,7 +200,10 @@ def diferencias_con_lo_sellado(inspeccion):
         if actual is None:
             diferencias.append(f'la evidencia {hoja["evidencia"]} ya no está')
             continue
-        campos = [c for c in CAMPOS_SELLADOS if hoja['metadatos'].get(c) != actual[c]]
+        sha256, metadatos = actual
+        if hoja['tipo'] == 'foto' and hoja['sha256'] != sha256:
+            diferencias.append(f'la huella de la evidencia {hoja["evidencia"]}')
+        campos = [c for c in CAMPOS_SELLADOS if hoja['metadatos'].get(c) != metadatos[c]]
         if campos:
             diferencias.append(f'{", ".join(campos)} de la evidencia {hoja["evidencia"]}')
     if hoja_de_checklist(manifiesto) is None and checklist_canonico(inspeccion) is not None:
