@@ -2,18 +2,23 @@
 import hashlib
 import io
 import os
+import re
 import tempfile
 import tracemalloc
 from unittest import mock
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
 from PIL import Image as PILImage
 from pyhanko.pdf_utils.reader import PdfFileReader
 
+from users.models import ClientBrand
+
 from .models import Evidencia
 from .services import pdf_generator, pdf_signer
+from .services.pdf_stream import StoredPhoto
 from .tests_report_design import _WithInspection
 
 
@@ -58,6 +63,12 @@ class ReportMemoryTest(_WithInspection, TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = folder.name
+        # Carpeta temporal propia: en la del sistema escriben a la vez otros procesos
+        self.temp = os.path.join(self.folder, 'tmp')
+        os.mkdir(self.temp)
+        patcher = mock.patch.object(tempfile, 'tempdir', self.temp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _add_photos(self, count):
         content = _noise(0)
@@ -146,10 +157,52 @@ class ReportMemoryTest(_WithInspection, TestCase):
 
     def test_a_failed_report_leaves_nothing_behind(self):
         self._photo(_noise(0))
-        before = set(os.listdir(tempfile.gettempdir()))
         with mock.patch.object(pdf_generator.NumberedCanvas, '_draw_frame', side_effect=ValueError('x')):
             with self.assertRaises(RuntimeError):
                 self._generate()
-        self.assertEqual(os.listdir(self.folder), [])
-        left = {n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith('foto-')}
-        self.assertEqual(left, set())
+        self._assert_nothing_left()
+
+    def test_running_out_of_time_while_writing_leaves_nothing_behind(self):
+        for _ in range(3):
+            self._photo(_noise(0))
+        path, read, written = os.path.join(self.folder, 'a.pdf'), StoredPhoto.read, []
+
+        def slow(photo):
+            # Las tres primeras lecturas son al dibujar; las siguientes, al escribir el PDF
+            written.append(os.path.getsize(path))
+            if len(written) == 6:
+                raise SoftTimeLimitExceeded()
+            return read(photo)
+
+        with mock.patch.object(StoredPhoto, 'read', slow), self.assertRaises(SoftTimeLimitExceeded):
+            self._generate()
+        self.assertGreater(written[-1], 0)
+        self._assert_nothing_left()
+
+    def _assert_nothing_left(self):
+        self.assertEqual(os.listdir(self.folder), ['tmp'])
+        self.assertEqual(os.listdir(self.temp), [])
+
+    def test_every_object_is_where_the_pdf_says(self):
+        logo = io.BytesIO()
+        PILImage.new('RGBA', (300, 100), (10, 20, 30, 128)).save(logo, 'PNG')
+        ClientBrand.objects.create(user=self.admin, display_name='Casa Ejemplo', logo=logo.getvalue())
+        for seed in (0, 0, 1):  # dos iguales
+            self._photo(_noise(seed))
+        with open(self._generate(), 'rb') as f:
+            data = f.read()
+        start = int(re.search(rb'startxref\s+(\d+)\s+%%EOF\s*$', data)[1])
+        self.assertEqual(data[start:start + 4], b'xref')
+        lines = data[start:].split(b'\n')
+        count, streams = int(lines[1].split()[1]), 0
+        self.assertGreater(count, 10)
+        for number in range(1, count):
+            offset = int(lines[2 + number].split()[0])
+            self.assertTrue(data.startswith(b'%d 0 obj' % number, offset), number)
+            stream = re.compile(rb'stream\r?\n').search(data, offset, data.index(b'endobj', offset))
+            if stream:
+                length = int(re.search(rb'/Length (\d+)', data[offset:stream.start()])[1])
+                self.assertRegex(data[stream.end() + length:][:12], rb'^\s*endstream')
+                streams += 1
+        self.assertEqual(data.count(b'/DCTDecode'), 3)
+        self.assertGreater(streams, 5)

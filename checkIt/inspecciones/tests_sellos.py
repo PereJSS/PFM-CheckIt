@@ -768,6 +768,37 @@ class FirmaPadesTest(TestCase):
         self.assertGreater(tamanos[1], tamanos[0])
         self._una_firma_valida()
 
+    @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'true'})
+    def test_un_sello_ilegible_cuenta_como_fallo_de_la_tsa(self):
+        from .services import pdf_signer
+        with patch('pyhanko.sign.timestamps.api.extract_ts_certs', side_effect=ValueError('mal formado')), \
+                patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)), \
+                self.assertLogs('inspecciones.services.pdf_signer', level='WARNING'):
+            pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self._una_firma_valida()
+
+    @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'true'})
+    def test_un_disco_lleno_no_se_confunde_con_la_tsa_ni_deja_un_pdf(self):
+        import errno
+        from .services import pdf_signer
+        lleno = OSError(errno.ENOSPC, 'No space left on device')
+        with patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)), \
+                patch.object(pdf_signer.signers.PdfSigner, 'sign_pdf', side_effect=lleno) as firmar, \
+                self.assertNoLogs('inspecciones.services.pdf_signer', level='WARNING'), \
+                self.assertRaises(OSError):
+            pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self.assertEqual(firmar.call_count, 1)
+        self.assertFalse(os.path.exists(self.salida))
+
+    @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'true'})
+    def test_si_tampoco_se_puede_firmar_sin_sello_no_queda_un_pdf_sin_firmar(self):
+        from .services import pdf_signer, tsa
+        with patch.object(pdf_signer.signers.PdfSigner, 'sign_pdf', side_effect=[tsa.TSAError('caída'), ValueError('x')]), \
+                self.assertLogs('inspecciones.services.pdf_signer', level='WARNING'), \
+                self.assertRaises(ValueError):
+            pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self.assertFalse(os.path.exists(self.salida))
+
     @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'false'})
     def test_sello_desactivado_no_llama_a_la_tsa(self):
         from .services import pdf_signer

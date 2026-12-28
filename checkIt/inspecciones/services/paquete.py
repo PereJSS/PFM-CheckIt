@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -43,6 +44,7 @@ VERSION_PAQUETE = 1
 _VERIFICADOR = Path(__file__).with_name('verificador_paquete.py')
 # En memoria hasta este tamaño; por encima, a disco
 _MAX_EN_MEMORIA = 16 * 1024 * 1024
+_TROZO = 1024 * 1024
 _EXTENSION = re.compile(r'^\.[a-z0-9]{1,5}$')
 
 
@@ -123,6 +125,18 @@ class _Zip:
         metodo = zipfile.ZIP_DEFLATED if comprimir else zipfile.ZIP_STORED
         self.zip.writestr(nombre, datos, compress_type=metodo)
         self.sumas.append((hashlib.sha256(datos).hexdigest(), nombre))
+
+    def añadir_archivo(self, nombre, archivo):
+        """Copia un archivo abierto por trozos, sin comprimir: el PDF puede pesar 86 MB."""
+        # Como writestr: sin esto, la entrada llevaría fecha de 1980 y ningún permiso
+        ficha = zipfile.ZipInfo(nombre, date_time=time.localtime()[:6])
+        ficha.external_attr = 0o600 << 16
+        suma = hashlib.sha256()
+        with self.zip.open(ficha, 'w') as entrada:
+            while trozo := archivo.read(_TROZO):
+                suma.update(trozo)
+                entrada.write(trozo)
+        self.sumas.append((suma.hexdigest(), nombre))
 
     def json(self, nombre, datos):
         self.añadir(nombre, json.dumps(datos, ensure_ascii=False, indent=2) + '\n')
@@ -566,7 +580,10 @@ def _comprobar_que_no_cambio(inspeccion):
 def construir_paquete(inspeccion):
     """El ZIP del expediente, abierto y al principio. Lanza PaqueteNoDisponible o IntegridadRota."""
     with _abrir_pdf_listo(inspeccion) as pdf:
-        pdf_datos = pdf.read()
+        return _construir(inspeccion, pdf)
+
+
+def _construir(inspeccion, pdf):
     paquete = _Zip()
     try:
         fichas, avisos = _añadir_evidencias(paquete, inspeccion)
@@ -575,7 +592,7 @@ def construir_paquete(inspeccion):
         avisos += _property_warning(inspeccion)
         anteriores = _añadir_manifiestos_anteriores(paquete, inspeccion)
         certificados = _añadir_certificados_tsa(paquete)
-        paquete.añadir('informe_firmado.pdf', pdf_datos, comprimir=False)
+        paquete.añadir_archivo('informe_firmado.pdf', pdf)
         paquete.json('expediente.json', _expediente(inspeccion, fichas, anteriores, certificados, avisos))
         paquete.añadir('LEEME.txt', _leeme(inspeccion, fichas, certificados))
         paquete.añadir('verificar_sellos.sh', _script_sellos(inspeccion, fichas, certificados))

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import zipfile
 from unittest import skipUnless
 from unittest.mock import patch
@@ -168,6 +169,32 @@ class PaqueteContenidoTest(_ConExpediente, TestCase):
 
     def _zip(self):
         return _abrir(_construir(self.inspeccion))
+
+    def test_el_pdf_no_se_carga_entero_en_memoria(self):
+        pdf = os.urandom(1024) * 1024 * 12  # 12 MB
+        ruta = default_storage.save('informes/grande.pdf', ContentFile(pdf))
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(pdf_ruta=ruta)
+        self.inspeccion.refresh_from_db()
+        with tempfile.TemporaryDirectory() as carpeta:
+            # El almacén de los tests vive en memoria: aquí hace falta uno que lea de disco
+            copia = os.path.join(carpeta, 'a.pdf')
+            with open(copia, 'wb') as f:
+                f.write(pdf)
+            with patch('inspecciones.services.paquete.abrir_pdf', side_effect=lambda _: open(copia, 'rb')), \
+                    patch('inspecciones.services.paquete._MAX_EN_MEMORIA', 1024 * 1024):
+                tracemalloc.start()
+                try:
+                    archivo = _construir(self.inspeccion)
+                    pico = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+        self.assertLess(pico, len(pdf) / 2)
+        paquete = _abrir(archivo)
+        self.assertEqual(paquete.read('informe_firmado.pdf'), pdf)
+        self.assertIn(f'{hashlib.sha256(pdf).hexdigest()}  informe_firmado.pdf', paquete.read('SHA256SUMS').decode())
+        ficha, otra = paquete.getinfo('informe_firmado.pdf'), paquete.getinfo('LEEME.txt')
+        self.assertEqual((ficha.compress_type, ficha.external_attr), (zipfile.ZIP_STORED, otra.external_attr))
+        self.assertGreater(ficha.date_time[0], 1980)
 
     def test_contiene_las_piezas_del_expediente(self):
         nombres = set(self._zip().namelist())

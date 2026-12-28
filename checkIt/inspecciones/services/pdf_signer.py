@@ -4,6 +4,8 @@
 import logging
 import os
 import shutil
+from contextlib import contextmanager
+from pathlib import Path
 
 from asn1crypto import tsp
 from pyhanko import stamp
@@ -19,6 +21,16 @@ logger = logging.getLogger(__name__)
 VALORES_SI = ('1', 'true', 'yes', 'si', 'sí')
 
 
+@contextmanager
+def _tsa_errors():
+    """Los errores de red de requests y los de pyHanko son OSError, igual que un disco lleno al
+    firmar. Con su propio tipo, solo un fallo de la TSA lleva a firmar sin sello."""
+    try:
+        yield
+    except (OSError, ValueError) as exc:
+        raise tsa.TSAError(f'{type(exc).__name__}: {exc}') from exc
+
+
 class TimeStamperCheckIt(TimeStamper):
     """Cliente TSA de pyHanko que reutiliza el transporte de services/tsa.py
     (URL, basic auth, mTLS y timeout del perfil). pyHanko comprueba el nonce y
@@ -27,6 +39,15 @@ class TimeStamperCheckIt(TimeStamper):
     def __init__(self, perfil=tsa.PERFIL_MANIFIESTO):
         super().__init__()
         self.perfil = perfil
+
+    # Las dos entradas de pyHanko: la de muestra, además, analiza el sello que recibe
+    async def async_timestamp(self, message_digest, md_algorithm):
+        with _tsa_errors():
+            return await super().async_timestamp(message_digest, md_algorithm)
+
+    async def async_dummy_response(self, md_algorithm):
+        with _tsa_errors():
+            return await super().async_dummy_response(md_algorithm)
 
     async def async_request_tsa_response(self, req):
         contenido = await to_thread(lambda: tsa.enviar_peticion(req.dump(), self.perfil))
@@ -113,13 +134,15 @@ def firmar_pdf_reclamacion(input_path, output_path):
     se firma sin él para no bloquear el informe."""
     signer = _cargar_firmante()
 
-    if sello_tiempo_activo():
-        try:
-            return _firmar(input_path, output_path, signer, TimeStamperCheckIt())
-        except (OSError, ValueError, tsa.TSAError) as exc:
-            # OSError cubre los errores de red de requests y TimestampRequestError de pyHanko
-            logger.warning(
-                'Firma del PDF sin sello de tiempo: la TSA no respondió (%s: %s)', type(exc).__name__, exc,
-            )
+    try:
+        if sello_tiempo_activo():
+            try:
+                return _firmar(input_path, output_path, signer, TimeStamperCheckIt())
+            except tsa.TSAError as exc:
+                logger.warning('Firma del PDF sin sello de tiempo: la TSA no respondió (%s)', exc)
 
-    return _firmar(input_path, output_path, signer, None)
+        return _firmar(input_path, output_path, signer, None)
+    except BaseException:
+        # Se firma sobre el propio archivo: sin firma o a medias, no puede quedar como bueno
+        Path(output_path).unlink(missing_ok=True)
+        raise
