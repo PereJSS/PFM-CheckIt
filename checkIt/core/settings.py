@@ -212,6 +212,8 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated', # Cierra la API por defecto
     ),
+    # Solo JSON: la API no sirve el formulario HTML de DRF, que nadie usa
+    'DEFAULT_RENDERER_CLASSES': ('rest_framework.renderers.JSONRenderer',),
     # Proxies de confianza delante de la app (Render pone uno). Sin esto DRF usa toda
     # la cadena X-Forwarded-For, que controla el cliente, como identidad del throttle
     # y se puede eludir rotándola. VERIFICAR en producción mirando el X-Forwarded-For
