@@ -288,7 +288,7 @@ BACKEND_PUBLIC_URL = config('BACKEND_PUBLIC_URL', default='https://pfm-checkit.o
 # Validez del enlace de descarga del PDF que se envía en el webhook pdf.listo
 PDF_URL_CADUCIDAD_HORAS = config('PDF_URL_CADUCIDAD_HORAS', default=72, cast=int)
 # Un PDF en GENERANDO más tiempo que esto es de un worker muerto y se puede volver a pedir.
-# Un intento dura como mucho 300 s (time_limit) y el reintento espera 60 s
+# Un intento dura como mucho 300 s (time_limit; al cortarlo queda en ERROR) y el reintento espera 60 s
 PDF_GENERANDO_CADUCA_MIN = config('PDF_GENERANDO_CADUCA_MIN', default=15, cast=int)
 
 # Base de los enlaces que imprime `manage.py crear_invitacion`
@@ -348,7 +348,7 @@ TSA_RESELLO_MAX_FALLOS = config('TSA_RESELLO_MAX_FALLOS', default=3, cast=int)
 TSA_RESELLO_PAUSA_SEG = config('TSA_RESELLO_PAUSA_SEG', default=1.0, cast=float)
 TSA_RESELLO_INTERVALO_MIN = config('TSA_RESELLO_INTERVALO_MIN', default=10, cast=int)
 # Latido de Celery para /healthz/celery: el beat lo programa cada SALUD_LATIDO_SEG y la ruta
-# da 503 si el último tiene más de SALUD_LATIDO_MAX_SEG. Con --pool=solo una tarea larga (PDF,
+# da 503 si el último tiene más de SALUD_LATIDO_MAX_SEG. Con un solo proceso una tarea larga (PDF,
 # hasta 300 s) retrasa el latido: 600 s lo absorben. Nunca menos de dos latidos, o oscilaría.
 SALUD_LATIDO_SEG = config('SALUD_LATIDO_SEG', default=120, cast=int)
 SALUD_LATIDO_MAX_SEG = max(config('SALUD_LATIDO_MAX_SEG', default=600, cast=int), 2 * SALUD_LATIDO_SEG)

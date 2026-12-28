@@ -1315,6 +1315,54 @@ class GenerarPdfReintentoTest(TestCase):
         self.assertEqual(self._estado(), Inspeccion.PdfEstado.LISTO)
 
 
+class TimedOutReportTest(TestCase):
+    """El corte duro mata el proceso de la tarea: el acta se marca desde fuera, sin esperar 15 min."""
+
+    def setUp(self):
+        admin = User.objects.create_user(username='admin_t', password='x', role=User.Role.ADMIN)
+        prop = Propiedad.objects.create(owner=admin, nombre='P', direccion='C')
+        self.insp = Inspeccion.objects.create(propiedad=prop)
+
+    def _mark(self, state, seconds_ago):
+        from .tasks import mark_timed_out_report
+        Inspeccion.objects.filter(pk=self.insp.pk).update(
+            pdf_estado=state, pdf_generando_desde=timezone.now() - timedelta(seconds=seconds_ago),
+        )
+        mark_timed_out_report.apply(args=[self.insp.pk]).get()
+        self.insp.refresh_from_db()
+        return self.insp.pdf_estado
+
+    def test_the_cut_report_can_be_requested_again(self):
+        # Al cortarlo a los 300 s, la fecha de inicio es algo posterior a la entrega de la tarea
+        with self.assertLogs('inspecciones.tasks', level='ERROR'):
+            self.assertEqual(self._mark(Inspeccion.PdfEstado.GENERANDO, 299), Inspeccion.PdfEstado.ERROR)
+
+    def test_a_newer_attempt_or_a_finished_report_is_left_alone(self):
+        self.assertEqual(self._mark(Inspeccion.PdfEstado.GENERANDO, 5), Inspeccion.PdfEstado.GENERANDO)
+        self.assertEqual(self._mark(Inspeccion.PdfEstado.LISTO, 299), Inspeccion.PdfEstado.LISTO)
+
+    def _time_out(self, soft, **broker):
+        from celery.utils.imports import symbol_by_name
+        from .tasks import generar_pdf_async, mark_timed_out_report
+        cls = symbol_by_name(generar_pdf_async.Request)
+        with patch('celery.worker.request.Request.on_timeout') as base, \
+                patch.object(mark_timed_out_report, 'apply_async', **broker) as enqueue:
+            # El super() sin argumentos exige una instancia de verdad
+            instance = cls.__new__(cls)
+            with patch.object(cls, 'args', [self.insp.pk], create=True):
+                instance.on_timeout(soft, 300)
+        base.assert_called_once_with(soft, 300)
+        return enqueue
+
+    def test_only_the_hard_cut_marks_the_report(self):
+        self._time_out(soft=True).assert_not_called()  # la propia tarea reintenta
+        self._time_out(soft=False).assert_called_once_with(args=[self.insp.pk], retry=False)
+
+    def test_a_broker_down_does_not_break_the_worker(self):
+        with self.assertLogs('inspecciones.report_request', level='WARNING'):
+            self._time_out(soft=False, side_effect=ConnectionError())
+
+
 class CamposPdfSoloLecturaTest(APITestCase):
     """pdf_ruta y pdf_estado solo los escribe el servidor: con pdf_ruta escribible, un
     administrador abría por claim-report cualquier archivo del storage, también de otro cliente."""
