@@ -2,7 +2,6 @@ import hashlib
 import io
 import logging
 import os
-import tempfile
 import unicodedata
 from itertools import zip_longest
 from pathlib import Path
@@ -38,6 +37,7 @@ from reportlab.platypus.doctemplate import LayoutError
 from core.images import InvalidPhoto, PhotoTooLarge, load_photo
 
 from ..models import Evidencia, Inspeccion, caracter_prohibido_en_descripcion
+from .pdf_stream import PhotoSpool, draw_jpeg, stream_document
 from .verificador_paquete import huella_sellada, sealed_time
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ TOP_MARGIN = 2.1 * cm
 BRAND_WIDTH = 3 * cm
 CONTENT_W = PAGE_W - 2 * MARGIN
 PHOTO_W, PHOTO_H = 8.6 * cm, 7.4 * cm
+PHOTO_PIXELS = 900  # unos 265 ppp a ese ancho: se imprime nítida
 # Comparación: dos fotos por fila
 PAIR_GAP = 0.5 * cm
 PAIR_W, PAIR_H = (CONTENT_W - PAIR_GAP) / 2, 6 * cm
@@ -101,6 +102,7 @@ def _styles():
         'sealed': {},
         'to_compare': set(),
         'pair_photos': {},
+        'spool': PhotoSpool(),
     }
 
 
@@ -394,24 +396,30 @@ def _horas_evidencia(ev):
 
 
 class ReportPhoto(Flowable):
-    """Foto JPEG del acta. El `Image` de ReportLab guarda cada foto descomprimida hasta cerrar
-    el documento; desde un archivo .jpg copia sus bytes tal cual, sin decodificarla."""
+    """Foto JPEG del acta, guardada en disco. El `Image` de ReportLab guarda cada foto descomprimida
+    hasta cerrar el documento."""
 
     hAlign = 'LEFT'
 
-    def __init__(self, jpeg, width, height):
+    def __init__(self, stored, width, height):
         super().__init__()
-        self.jpeg = jpeg
+        self.stored = stored
         self.drawWidth, self.drawHeight = width, height
 
     def wrap(self, *available):
         return self.drawWidth, self.drawHeight
 
     def draw(self):
-        with tempfile.NamedTemporaryFile(suffix='.jpg') as f:
-            f.write(self.jpeg)
-            f.flush()
-            self.canv.drawImage(f.name, 0, 0, self.drawWidth, self.drawHeight)
+        draw_jpeg(self.canv, self.stored, self.drawWidth, self.drawHeight)
+
+
+def _report_photo(copy, s, pixels, quality, max_width, max_height):
+    """ReportPhoto con la copia reducida a esos píxeles, al mayor tamaño que quepa en la página."""
+    copy.thumbnail((pixels, pixels))
+    out = io.BytesIO()
+    copy.save(out, 'JPEG', quality=quality)
+    scale = min(max_width / copy.width, max_height / copy.height)
+    return ReportPhoto(s['spool'].add(out.getvalue()), copy.width * scale, copy.height * scale)
 
 
 def _photo_image(evidencia, s):
@@ -436,12 +444,9 @@ def _photo_image(evidencia, s):
         ))
     try:
         copia, _ = load_photo(datos.getvalue())
-        salida = io.BytesIO()
-        copia.save(salida, 'JPEG', quality=85)
-        escala = min(PHOTO_W / copia.width, PHOTO_H / copia.height)
-        foto = ReportPhoto(salida.getvalue(), copia.width * escala, copia.height * escala)
+        foto = _report_photo(copia, s, PHOTO_PIXELS, 85, PHOTO_W, PHOTO_H)
         if not avisos and evidencia.pk in s['to_compare']:
-            s['pair_photos'][evidencia.pk] = _pair_photo(copia)
+            s['pair_photos'][evidencia.pk] = _pair_photo(copia, s)
         return [foto, *avisos]
     except PhotoTooLarge:
         return [aviso('demasiado grande'), *avisos]
@@ -470,12 +475,8 @@ def _photos_to_compare(comparison):
     }
 
 
-def _pair_photo(copy):
-    copy.thumbnail((_PAIR_PIXELS, _PAIR_PIXELS))
-    out = io.BytesIO()
-    copy.save(out, 'JPEG', quality=75)
-    scale = min(PAIR_W / copy.width, PAIR_H / copy.height)
-    return ReportPhoto(out.getvalue(), copy.width * scale, copy.height * scale)
+def _pair_photo(copy, s):
+    return _report_photo(copy, s, _PAIR_PIXELS, 75, PAIR_W, PAIR_H)
 
 
 def _state_before(point):
@@ -513,7 +514,7 @@ def _sealed_photo_image(sealed, evidencia, s, changed):
         copy, _ = load_photo(data.getvalue())
     except InvalidPhoto:
         return _p('Este informe no puede mostrar la foto (formato no compatible o demasiado grande).', s, 'warning')
-    return _pair_photo(copy)
+    return _pair_photo(copy, s)
 
 
 def _compared_photo(sealed, evidencias, label, s, changed):
@@ -1083,6 +1084,7 @@ class NumberedCanvas(Canvas):
             self.__dict__.update(page)
             self._draw_frame(number, total)
             super().showPage()
+        stream_document(self, self._filename)
         super().save()
 
     def _draw_frame(self, number, total):
@@ -1114,26 +1116,30 @@ def generar_informe_base(inspeccion, output_path=None):
         output_path = f"tmp/base_reclamacion_{inspeccion.id}.pdf"
 
     number = _report_number(inspeccion.pk)
-    buffer = io.BytesIO()
-    # El marco de SimpleDocTemplate añade 6 puntos por lado: se descuentan del margen
-    doc = SimpleDocTemplate(
-        buffer, pagesize=A4,
-        leftMargin=MARGIN - 6, rightMargin=MARGIN - 6,
-        topMargin=TOP_MARGIN, bottomMargin=MARGIN,
-        title=f'Acta de inspección {number}', author='CheckIt', lang='es',
-    )
+    styles = _styles()
     error = None
     try:
-        doc.build(
-            build_story(inspeccion, _styles()),
-            canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, report_number=number, **kwargs),
-        )
-    except (LayoutError, ValueError) as exc:
+        with open(output_path, 'wb') as output:
+            # El marco de SimpleDocTemplate añade 6 puntos por lado: se descuentan del margen
+            doc = SimpleDocTemplate(
+                output, pagesize=A4,
+                leftMargin=MARGIN - 6, rightMargin=MARGIN - 6,
+                topMargin=TOP_MARGIN, bottomMargin=MARGIN,
+                title=f'Acta de inspección {number}', author='CheckIt', lang='es',
+            )
+            doc.build(
+                build_story(inspeccion, styles),
+                canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, report_number=number, **kwargs),
+            )
+    except BaseException as exc:
+        Path(output_path).unlink(missing_ok=True)  # se escribe por partes: podría quedar a medias
+        if not isinstance(exc, (LayoutError, ValueError)):
+            raise
         error = type(exc).__name__
+    finally:
+        styles['spool'].close()
     # Fuera del except: esos mensajes de ReportLab citan el texto del acta, que puede llevar datos
     # personales, y la excepción original viajaría como contexto hasta los registros
     if error:
         raise RuntimeError(f'No se pudo maquetar el acta de la inspección {inspeccion.pk} ({error})')
-    with open(output_path, 'wb') as f:
-        f.write(buffer.getvalue())
     return output_path

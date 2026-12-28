@@ -715,11 +715,24 @@ class FirmaPadesTest(TestCase):
             atributos = firma.signer_info['unsigned_attrs'].native or []
             return firma.sig_object['/SubFilter'], firma.signer_cert, atributos
 
+    def _una_firma_valida(self):
+        from pyhanko.pdf_utils.reader import PdfFileReader
+        from pyhanko.sign.validation import validate_pdf_signature
+        from pyhanko.sign.validation.status import SignatureCoverageLevel
+        with open(self.salida, 'rb') as f:
+            firmas = PdfFileReader(f).embedded_signatures
+            # El intento con sello se firma sobre el archivo: el segundo parte de una copia limpia
+            self.assertEqual(len(firmas), 1)
+            estado = validate_pdf_signature(firmas[0])
+        self.assertTrue(estado.intact and estado.valid)
+        self.assertEqual(estado.coverage, SignatureCoverageLevel.ENTIRE_FILE)
+
     @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'true'})
     def test_firma_pades_incluye_sello_de_tiempo_de_la_tsa(self):
         from .services import pdf_signer
         with patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)):
             pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self._una_firma_valida()
         subfilter, _, atributos = self._firma()
         self.assertEqual(subfilter, '/ETSI.CAdES.detached')
         self.assertTrue(any(a['type'] == 'signature_time_stamp_token' for a in atributos))
@@ -731,8 +744,29 @@ class FirmaPadesTest(TestCase):
         with patch('inspecciones.services.tsa.requests.post', side_effect=requests.exceptions.Timeout()):
             with self.assertLogs('inspecciones.services.pdf_signer', level='WARNING'):
                 pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self._una_firma_valida()
         _, _, atributos = self._firma()
         self.assertFalse(any(a['type'] == 'signature_time_stamp_token' for a in atributos))
+
+    @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'true'})
+    def test_tsa_que_cae_a_mitad_de_la_firma_no_deja_restos(self):
+        # pyHanko pide antes un sello de muestra para reservar sitio: si falla el segundo, el
+        # archivo ya lleva la firma a medio escribir
+        import requests
+        from .services import pdf_signer
+        responde, tamanos = _post_con_tsa(self.dummy), []
+
+        def post(*args, **kwargs):
+            tamanos.append(os.path.getsize(self.salida))
+            if len(tamanos) > 1:
+                raise requests.exceptions.Timeout()
+            return responde(*args, **kwargs)
+
+        with patch('inspecciones.services.tsa.requests.post', side_effect=post):
+            with self.assertLogs('inspecciones.services.pdf_signer', level='WARNING'):
+                pdf_signer.firmar_pdf_reclamacion(self.entrada, self.salida)
+        self.assertGreater(tamanos[1], tamanos[0])
+        self._una_firma_valida()
 
     @patch.dict(os.environ, {'PDF_FIRMA_SELLO_TIEMPO': 'false'})
     def test_sello_desactivado_no_llama_a_la_tsa(self):

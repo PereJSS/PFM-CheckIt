@@ -3,6 +3,7 @@
 
 import logging
 import os
+import shutil
 
 from asn1crypto import tsp
 from pyhanko import stamp
@@ -71,7 +72,10 @@ def _firmar(input_path, output_path, signer, timestamper):
         background=None,
     )
 
-    with open(input_path, 'rb') as doc_abierto:
+    # Sobre una copia en disco: si no, pyHanko monta en memoria el PDF firmado entero. Cada intento
+    # parte del original, así que uno fallido no deja restos en el siguiente
+    shutil.copyfile(input_path, output_path)
+    with open(output_path, 'r+b') as doc_abierto:
         writer = IncrementalPdfFileWriter(doc_abierto)
         last_page = writer.root['/Pages']['/Count'] - 1
 
@@ -97,8 +101,7 @@ def _firmar(input_path, output_path, signer, timestamper):
             new_field_spec=field_spec,
         )
 
-        with open(output_path, 'wb') as doc_salida:
-            pdf_signer_obj.sign_pdf(writer, output=doc_salida)
+        pdf_signer_obj.sign_pdf(writer, in_place=True)
 
     return output_path
 
