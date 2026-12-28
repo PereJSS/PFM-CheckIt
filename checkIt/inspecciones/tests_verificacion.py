@@ -212,7 +212,9 @@ class MigracionClaveTest(TransactionTestCase):
         self.assertIsNone(tardia.clave_verificacion)
 
         MigrationExecutor(connection).migrate([('inspecciones', '0012_clave_verificacion_unica')])
-        self.assertRegex(Inspeccion.objects.get(pk=tardia.pk).clave_verificacion, r'^[0-9a-f]{64}$')
+        # Solo esa columna: las añadidas en migraciones posteriores aún no existen aquí
+        clave = Inspeccion.objects.values_list('clave_verificacion', flat=True).get(pk=tardia.pk)
+        self.assertRegex(clave, r'^[0-9a-f]{64}$')
 
 
 class PruebaDeInclusionTest(_Base):

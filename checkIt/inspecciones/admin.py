@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 
 from .models import ChecklistInspeccion, Evidencia, Inspeccion
+from .services.check_in_out import BASELINE_IN_USE, LOCKED_FIELDS, baseline_problem, is_baseline
 from .services.checklist import faltas_para_completar
 from .services.manifiesto import ManifiestoNoSellable, construir_manifiesto
 
@@ -13,8 +14,21 @@ class InspeccionAdminForm(forms.ModelForm):
         model = Inspeccion
         fields = '__all__'
 
+    def clean_kind(self):
+        return self.cleaned_data.get('kind') or None
+
     def clean(self):
         datos = super().clean()
+        # Las mismas reglas que la API. Completada, estos campos son de solo lectura y no llegan
+        changed = set(LOCKED_FIELDS) & set(self.changed_data)
+        if changed and datos.get('propiedad'):
+            problem = baseline_problem(
+                datos.get('kind'), datos.get('baseline'), datos['propiedad'].pk, self.instance.pk,
+            )
+            if problem:
+                self.add_error('baseline', problem)
+        if 'propiedad' in changed and self.instance.pk and is_baseline(self.instance.pk):
+            self.add_error('propiedad', BASELINE_IN_USE)
         # La misma regla que la API: con checklist, no se completa con puntos pendientes.
         # Sin el bloqueo de la API: la ventana hasta el guardado es mínima y el admin, de uso raro
         completando = (
@@ -44,6 +58,12 @@ class InspeccionAdminForm(forms.ModelForm):
 @admin.register(Inspeccion)
 class InspeccionAdmin(admin.ModelAdmin):
     form = InspeccionAdminForm
+    # Un desplegable cargaría las inspecciones de todos los clientes
+    raw_id_fields = ('baseline',)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, *LOCKED_FIELDS) if _completada(obj) else fields
 
     def get_deleted_objects(self, objs, request):
         """Borrar la inspección entera sí se permite aunque esté completada: es un acto

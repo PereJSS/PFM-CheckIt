@@ -33,9 +33,19 @@ class Inspeccion(models.Model):
         LISTO = 'LISTO', 'Listo'
         ERROR = 'ERROR', 'Error'
 
+    class Kind(models.TextChoices):
+        CHECK_IN = 'CHECK_IN', 'Entrada'
+        CHECK_OUT = 'CHECK_OUT', 'Salida'
+
     # toda inspeccion está asociada a una propiedad y a un operario (usuario)
     propiedad = models.ForeignKey(Propiedad, on_delete=models.CASCADE, related_name="inspecciones")
     operario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="inspecciones_asignadas")
+
+    # Entrada, salida o sin especificar, y la inspección anterior con la que se compara una
+    # salida (ADR-008). Las reglas están en services/check_in_out.py. Nullable: en un despliegue
+    # las instancias viejas insertan sin conocer las columnas
+    kind = models.CharField(max_length=10, choices=Kind.choices, null=True, blank=True)
+    baseline = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='compared_by')
 
     # Datos de la inspección
     fecha_creacion = models.DateTimeField(auto_now_add=True)

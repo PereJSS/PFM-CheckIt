@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.signing import BadSignature, SignatureExpired
 from .models import Inspeccion
 from .serializers import InspeccionSerializer
+from .services.check_in_out import BASELINE_IN_USE, LOCKED, LOCKED_FIELDS, is_baseline, suggested_baseline
 from .services.manifiesto import ManifiestoNoSellable
 from .services.tsa import solicitar_sello_tiempo
 from rest_framework.views import APIView
@@ -29,7 +30,8 @@ from propiedades.models import PlantillaChecklist
 from django.http import HttpResponse
 from django.db import transaction
 from django.conf import settings
-from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from typing import cast
@@ -203,6 +205,10 @@ def _can_access_evidence(usuario, evidencia):
         )
     )
 
+class _LockedChange(Exception):
+    """Un cambio de tipo, referencia o propiedad que ya no se admite."""
+
+
 class _ChecklistIncompleto(Exception):
     def __init__(self, faltas):
         self.faltas = faltas
@@ -350,6 +356,11 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 qs.select_related('propiedad', 'operario')
                 .prefetch_related('evidencias')
                 .annotate(
+                    # Subconsulta y no Count(): otro JOIN multiplicaría los recuentos del checklist
+                    cb_count=Coalesce(Subquery(
+                        Inspeccion.objects.filter(baseline=OuterRef('pk')).order_by().values('baseline')
+                        .annotate(n=Count('pk')).values('n'),
+                    ), 0),
                     ck_tiene=Exists(ChecklistInspeccion.objects.filter(inspeccion=OuterRef('pk'))),
                     ck_puntos=Count('puntos_checklist'),
                     ck_ok=Count('puntos_checklist', filter=Q(puntos_checklist__resultado=R.OK)),
@@ -448,6 +459,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 return _respuesta_faltas(e.faltas)
             except ManifiestoNoSellable:
                 return _respuesta_no_sellable()
+            except _LockedChange as e:
+                return Response({"error": str(e)}, status=status.HTTP_409_CONFLICT)
             return Response(serializer.data)
 
         # Operario: solo puede marcar su inspección asignada como COMPLETADA.
@@ -477,10 +490,32 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             return _respuesta_no_sellable()
         return Response(serializer.data)
 
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        extra = {}
+        # Sin decir la referencia se propone la última; con null, el cliente no quiere ninguna
+        if data.get('kind') == Inspeccion.Kind.CHECK_OUT and 'baseline' not in data:
+            extra['baseline'] = suggested_baseline(data['propiedad'].pk)
+        serializer.save(**extra)
+
+    @staticmethod
+    def _check_locked_fields(serializer):
+        """Con la fila bloqueada: la instancia se leyó antes y pudieron completarla entretanto."""
+        requested = {f: serializer.validated_data[f] for f in LOCKED_FIELDS if f in serializer.validated_data}
+        if not requested:
+            return
+        current = Inspeccion.objects.select_for_update().only('estado', *LOCKED_FIELDS).get(pk=serializer.instance.pk)
+        changed = {f for f, value in requested.items() if value != getattr(current, f)}
+        if changed and current.estado == Inspeccion.Estado.COMPLETADA:
+            raise _LockedChange(LOCKED)
+        if 'propiedad' in changed and is_baseline(current.pk):
+            raise _LockedChange(BASELINE_IN_USE)
+
     def perform_update(self, serializer):
         # El UPDATE y lo que hacen sus señales (congelar el manifiesto, el outbox de
         # webhooks) se confirman juntos: si el proceso muere entre ambos, no se pierde nada
         with transaction.atomic():
+            self._check_locked_fields(serializer)
             if serializer.validated_data.get('estado') == Inspeccion.Estado.COMPLETADA:
                 # Mismo bloqueo que la subida de fotos y el marcado de puntos: nadie cambia
                 # el checklist entre la comprobación y el congelado. El estado se relee
