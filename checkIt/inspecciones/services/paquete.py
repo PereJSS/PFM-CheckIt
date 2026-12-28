@@ -32,6 +32,7 @@ from .verificador_paquete import (
     hoja_de_checklist,
     hojas_del_manifiesto,
     inspection_data,
+    sealed_time,
     tiene_foto,
     version_de,
 )
@@ -94,6 +95,17 @@ def _extension(evidencia):
 
 def _iso(fecha):
     return fecha.isoformat() if fecha else None
+
+
+def _seal_time(token, stored):
+    """La hora que lleva el propio sello, que es la que comprueba verificar.py. Si no se puede
+    leer, la guardada: el paquete se entrega y es verificar.py quien dice que el sello está mal."""
+    if not token:
+        return None
+    try:
+        return sealed_time(bytes(token))
+    except ValueError:
+        return stored
 
 
 class _Zip:
@@ -202,7 +214,7 @@ def _añadir_evidencias(paquete, inspeccion):
             'indice': indice,
             'prueba': prueba,
             'sello': sello,
-            'tsa_timestamp': _iso(evidencia.tsa_timestamp),
+            'tsa_timestamp': _seal_time(evidencia.tsa_token, _iso(evidencia.tsa_timestamp)),
         })
 
     # Evidencias antiguas sin hash válido: no están en el manifiesto ni tienen prueba
@@ -222,12 +234,14 @@ def _añadir_manifiestos_anteriores(paquete, inspeccion):
     resumen = []
     for n, anterior in enumerate(inspeccion.manifiestos_anteriores or [], start=1):
         datos = {k: v for k, v in anterior.items() if k != 'tsa_token'}
+        token = base64.b64decode(anterior['tsa_token']) if anterior.get('tsa_token') else None
+        datos['tsa_timestamp'] = _seal_time(token, anterior.get('tsa_timestamp'))
         nombre = f'manifiestos_anteriores/{n:02d}_manifiesto.json'
         paquete.json(nombre, datos)
         sello = None
-        if anterior.get('tsa_token'):
+        if token:
             sello = f'manifiestos_anteriores/{n:02d}_raiz.tst'
-            paquete.añadir(sello, base64.b64decode(anterior['tsa_token']), comprimir=False)
+            paquete.añadir(sello, token, comprimir=False)
         resumen.append({'raiz': anterior.get('raiz'), 'archivado': anterior.get('archivado'),
                         'manifiesto': nombre, 'sello': sello})
     return resumen
@@ -329,7 +343,9 @@ def _expediente(inspeccion, fichas, anteriores, certificados, avisos):
             'hojas': len(inspeccion.manifiesto['hojas']),
             'evidencias': len(fichas),
             'tsa_url': url_segura(inspeccion.manifiesto_tsa_url),
-            'tsa_timestamp': _iso(inspeccion.manifiesto_tsa_timestamp),
+            'tsa_timestamp': _seal_time(
+                inspeccion.manifiesto_tsa_token, _iso(inspeccion.manifiesto_tsa_timestamp),
+            ),
             'tsa_cualificada': inspeccion.manifiesto_tsa_cualificada,
             'tsa_verificado': inspeccion.manifiesto_tsa_verificado,
         },
@@ -502,6 +518,10 @@ haya manipulado el paquete. Los demás pasos atan cada foto a esa raíz.
 1. Hashes, árbol y huellas de los sellos (Python 3.8 o posterior, sin dependencias):
 
    python3 -I verificar.py .
+
+   Comprueba también que los hashes, las raíces y las horas de los sellos que enseña
+   expediente.json son los reales, y los manifiestos anteriores si los hay. Lo demás de
+   expediente.json (avisos, dirección de la TSA, fecha_captura…) es informativo.
 
    verificar.py viene dentro del paquete: si desconfías de quien te lo entregó, compáralo
    con la copia de referencia de CheckIt o usa solo los pasos 2 y 3, que no dependen de él.

@@ -345,6 +345,7 @@ class ReopenedPackageV3Test(_RealV3, tests_paquete._ConPaqueteExtraido, TestCase
         with open(self._ruta('manifiestos_anteriores/01_manifiesto.json')) as f:
             archived = json.load(f)
         self.assertEqual((archived['manifiesto']['version'], archived['raiz']), (3, self.primera))
+        self.assertIn(f'manifiestos_anteriores/01_manifiesto.json: raíz {self.primera}', result.stdout)
 
 
 class V1WithForeignLeafTypeTest(tests_paquete._ConExpediente, TestCase):
