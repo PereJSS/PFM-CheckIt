@@ -224,6 +224,7 @@ def construir_datos(tipo, inspeccion):
         'estado': inspeccion.estado,
         'pdf_estado': inspeccion.pdf_estado,
         'clave_verificacion': inspeccion.clave_verificacion,
+        **_kind_and_baseline(inspeccion.pk),
     }
     manifiesto = _testigo_manifiesto(inspeccion.pk)
     if manifiesto:
@@ -279,6 +280,32 @@ def _siguiente_secuencia(destino_id):
     if not WebhookDestino.objects.filter(pk=destino_id).update(ultima_secuencia=F('ultima_secuencia') + 1):
         return None
     return WebhookDestino.objects.filter(pk=destino_id).values_list('ultima_secuencia', flat=True).get()
+
+
+def _kind_and_baseline(inspeccion_id):
+    """Tipo de inspección y referencia (ADR-008). Con un manifiesto v3, los sellados, aunque
+    después borren la referencia; si no, los de ahora, y sin raíz, que solo existe sellada."""
+    from inspecciones.models import Inspeccion
+    from inspecciones.services.manifiesto import leer_manifiesto
+    from inspecciones.services.verificador_paquete import inspection_data
+
+    row = Inspeccion.objects.filter(pk=inspeccion_id).values(
+        'kind', 'baseline_id', 'manifiesto', 'manifiesto_raiz',
+    ).first()
+    if row is None:
+        return {'kind': None, 'baseline': None}
+    if row['manifiesto_raiz'] and leer_manifiesto(row['manifiesto'])[0] is not None:
+        sealed = inspection_data(row['manifiesto'])
+        if sealed is not None:
+            baseline = sealed['baseline']
+            return {'kind': sealed['kind'], 'baseline': baseline and {
+                'inspeccion_id': baseline['inspeccion'], 'raiz': baseline['raiz'],
+            }}
+    baseline_id = row['baseline_id']
+    return {
+        'kind': row['kind'] or None,
+        'baseline': {'inspeccion_id': baseline_id, 'raiz': None} if baseline_id else None,
+    }
 
 
 def _testigo_manifiesto(inspeccion_id):

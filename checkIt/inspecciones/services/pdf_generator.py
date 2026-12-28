@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from django.utils.timezone import localtime, now as tz_now
 from PIL import Image as PILImage
 from reportlab.lib import colors
@@ -199,7 +200,9 @@ def _estado_sellado(inspeccion):
     """(versión, fotos selladas, diferencias con la BD) del manifiesto congelado. Versión
     None: no hay manifiesto o no se puede interpretar, y entonces el acta no afirma nada
     sellado."""
+    from . import merkle
     from .manifiesto import diferencias_con_lo_sellado, leer_manifiesto
+    from .verificador_paquete import hojas_del_manifiesto
 
     if not inspeccion.manifiesto_raiz:
         return None, None, []
@@ -208,6 +211,9 @@ def _estado_sellado(inspeccion):
         logger.error('Acta de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion.pk)
         return None, None, []
     diferencias = diferencias_con_lo_sellado(inspeccion) if version >= 2 else []
+    if merkle.raiz(hojas_del_manifiesto(inspeccion.manifiesto)).hex() != inspeccion.manifiesto_raiz:
+        # El manifiesto cambió en la BD: lo que dice ya no es lo que se selló
+        diferencias.append('el manifiesto guardado no da su raíz')
     if diferencias:
         logger.error(
             'Acta de la inspección %s: la BD ya no coincide con lo sellado (%s)',
@@ -462,6 +468,78 @@ def _manifest_scope(version):
     )
 
 
+def _sealed_baseline(inspeccion):
+    """La referencia que lleva sellada esta inspección ({inspeccion, raiz}), o None."""
+    from .verificador_paquete import inspection_data
+
+    if _estado_sellado(inspeccion)[0] is None:
+        return None
+    sealed = inspection_data(inspeccion.manifiesto)
+    return sealed and sealed['baseline']
+
+
+def _find_sealed_root(inspeccion_id, owner_id, root):
+    """(manifiesto, hora del sello, si se reabrió) de esa raíz en la inspección de referencia:
+    en el manifiesto vigente o en uno archivado. None si ya no está."""
+    row = Inspeccion.objects.filter(pk=inspeccion_id, propiedad__owner_id=owner_id).values(
+        'manifiesto', 'manifiesto_raiz', 'manifiesto_tsa_timestamp', 'manifiestos_anteriores',
+    ).first()
+    if row is None:
+        return None
+    if row['manifiesto_raiz'] == root:
+        return row['manifiesto'], row['manifiesto_tsa_timestamp'], False
+    for archived in row['manifiestos_anteriores'] or []:
+        if archived.get('raiz') == root:
+            return archived.get('manifiesto'), parse_datetime(archived.get('tsa_timestamp') or ''), True
+    return None
+
+
+def _baseline_section(inspeccion, s):
+    """Con qué inspección se compara, según lo sellado, y qué no prueba esa referencia."""
+    from .manifiesto import leer_manifiesto
+
+    baseline = _sealed_baseline(inspeccion)
+    if not baseline:
+        return []
+    number, root = _report_number(baseline['inspeccion']), baseline['raiz']
+    rows, notes = [['Acta de referencia', number]], []
+    if root is None:
+        notes.append((
+            'Al completar esta inspección, la de referencia no tenía una raíz con sello de tiempo que '
+            'se pudiera usar: solo se sella su número. Esta acta no prueba qué contenía entonces.', 'warning',
+        ))
+    else:
+        rows.append(['Raíz SHA-256 de la referencia', root])
+        found = _find_sealed_root(baseline['inspeccion'], inspeccion.propiedad.owner_id, root)
+        if found is None:
+            notes.append((
+                'Esa versión de la inspección de referencia ya no está disponible en esta cuenta. Solo se puede '
+                'comprobar con su paquete probatorio, si alguien lo conserva.', 'warning',
+            ))
+        else:
+            manifest, sealed_at, reopened = found
+            rows.append(['Sello de su raíz', _datetime(sealed_at) if sealed_at else '—'])
+            notes.append((
+                'La raíz identifica lo que contenía la inspección de referencia al completar esta. Para '
+                f'comprobarlo hace falta el paquete probatorio del acta {number}.', 'grey',
+            ))
+            if reopened:
+                notes.append((
+                    'La inspección de referencia se reabrió después. La raíz sellada es la que tenía al completar '
+                    'esta: ese contenido va en la carpeta manifiestos_anteriores de su paquete.', 'grey',
+                ))
+            # Uno que no se puede leer tampoco prueba de qué inspección es
+            if (leer_manifiesto(manifest)[0] or 1) < 3:
+                notes.append((
+                    'La referencia se selló con un formato anterior: sus datos no llevan sellados su número ni su '
+                    'propiedad. Que sean de esta propiedad lo dice CheckIt, no el sello de la referencia.', 'warning',
+                ))
+    return [
+        _p('Inspección de referencia', s, 'h2'), _kv_table(rows, s), Spacer(1, 0.2 * cm),
+        *(_p(text, s, style) for text, style in notes),
+    ]
+
+
 def _seccion_manifiesto(inspeccion, s):
     """Raíz Merkle de la inspección y su sello de tiempo, o el motivo por el que falta."""
     flowables = [_p('Manifiesto de la inspección (árbol de Merkle, RFC 6962)', s, 'h2')]
@@ -577,8 +655,14 @@ def _summary_section(inspeccion, s, num_fotos):
         ('Fecha', _datetime(inspeccion.fecha_creacion)),
         ('Operario', _corto_para_acta(operario.get_full_name() or operario.username) if operario else '—'),
         ('Estado', inspeccion.get_estado_display()),
-        ('Número de acta', _report_number(inspeccion)),
+        ('Número de acta', _report_number(inspeccion.pk)),
     ]
+    if inspeccion.kind:
+        datos.insert(0, ('Tipo de inspección', inspeccion.get_kind_display()))
+    if inspeccion.kind == Inspeccion.Kind.CHECK_OUT:
+        # Si borraron la referencia, su número solo queda en lo sellado
+        baseline_id = inspeccion.baseline_id or (_sealed_baseline(inspeccion) or {}).get('inspeccion')
+        datos.append(('Se compara con', f'Acta {_report_number(baseline_id)}' if baseline_id else 'Ninguna'))
     r = resumen(inspeccion.pk)
     if r is None:
         datos.append(('Fotos', str(num_fotos)))
@@ -700,8 +784,8 @@ def _signature_section(s):
     ]
 
 
-def _report_number(inspeccion):
-    return f'RPT-{inspeccion.pk:06d}'
+def _report_number(inspeccion_id):
+    return f'RPT-{inspeccion_id:06d}'
 
 
 def build_story(inspeccion, s):
@@ -741,6 +825,7 @@ def build_story(inspeccion, s):
         _p('Para quien tenga que comprobar la integridad: peritos, aseguradoras y abogados.', s, 'grey'),
         *_hashes_section(evidencias, s),
         *_seccion_manifiesto(inspeccion, s),
+        *_baseline_section(inspeccion, s),
         *_signature_section(s),
     ]
     if marca:
@@ -804,7 +889,7 @@ def generar_informe_base(inspeccion, output_path=None):
         os.makedirs('tmp', exist_ok=True)
         output_path = f"tmp/base_reclamacion_{inspeccion.id}.pdf"
 
-    number = _report_number(inspeccion)
+    number = _report_number(inspeccion.pk)
     buffer = io.BytesIO()
     # El marco de SimpleDocTemplate añade 6 puntos por lado: se descuentan del margen
     doc = SimpleDocTemplate(

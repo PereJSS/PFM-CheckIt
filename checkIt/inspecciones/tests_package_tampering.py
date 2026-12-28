@@ -120,7 +120,7 @@ class SealTimeFromTokenTest(_Tampering, TestCase):
 
 
 class ArchivedManifestTest(_Tampering, TestCase):
-    version_manifiesto = None
+    version_manifiesto = tests_paquete.GENERATED_V2
     setUp = tests_paquete.PaqueteReabiertoV2Test.setUp
 
     def test_intact_archive_is_recalculated(self):

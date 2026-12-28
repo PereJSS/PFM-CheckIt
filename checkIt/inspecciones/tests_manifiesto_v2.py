@@ -211,7 +211,10 @@ _PLANTILLA = {'estancias': [
 _SAL_HEX = re.compile(r'^[0-9a-f]{32}$')
 
 
-class GenerarV2Test(TestCase):
+class GenerateManifestTest(TestCase):
+    """Lo que congela el completado. Desde ADR-008, un v3: aquí, las fotos y el checklist, que
+    son como en v2; la hoja de la inspección está en tests_seal_v3.py."""
+
     def setUp(self):
         self.admin = User.objects.create_user(username='admin_v2', password='x', role=User.Role.ADMIN)
         prop = Propiedad.objects.create(owner=self.admin, nombre='Prop', direccion='C1')
@@ -238,9 +241,9 @@ class GenerarV2Test(TestCase):
         # Lo vacío se sella como None, sin normalizar a ''
         e2 = self._evidencia(FOTO_2)
         m = self._construir()
-        self.assertEqual(m['version'], 2)
+        self.assertEqual(m['version'], 3)
         self.assertEqual((m['inspeccion'], m['algoritmo'], m['arbol']), (self.insp.pk, 'sha256', 'RFC6962-SHA256'))
-        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'foto'])
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'foto', 'inspeccion'])
         for hoja, ev, sha256 in ((m['hojas'][0], e1, FOTO), (m['hojas'][1], e2, FOTO_2)):
             self.assertEqual(set(hoja), {'tipo', 'evidencia', 'sha256', 'metadatos'})
             self.assertEqual((hoja['evidencia'], hoja['sha256']), (ev.pk, sha256))
@@ -253,7 +256,7 @@ class GenerarV2Test(TestCase):
             'evidencia': e2.pk, 'estancia': None, 'descripcion': None, 'punto': None, 'capturada_en': None,
         })
 
-    def test_la_raiz_es_la_de_las_hojas_v2(self):
+    def test_la_raiz_es_la_de_las_hojas(self):
         self._evidencia(FOTO, estancia='Cocina')
         self._evidencia(FOTO_2)
         m = self._construir()
@@ -266,24 +269,24 @@ class GenerarV2Test(TestCase):
         self._evidencia(FOTO)
         self._evidencia(FOTO_2)
         with patch('inspecciones.services.manifiesto.secrets.token_hex',
-                   side_effect=['aa' * 16, 'bb' * 16, 'cc' * 16]) as token_hex:
+                   side_effect=['aa' * 16, 'bb' * 16, 'cc' * 16, 'dd' * 16]) as token_hex:
             m = self._construir()
         self.assertEqual(
-            [m['hojas'][0]['metadatos']['sal'], m['hojas'][1]['metadatos']['sal'], m['hojas'][2]['sal']],
-            ['aa' * 16, 'bb' * 16, 'cc' * 16],
+            [*(h['metadatos']['sal'] for h in m['hojas'][:3]), m['hojas'][3]['sal']],
+            ['aa' * 16, 'bb' * 16, 'cc' * 16, 'dd' * 16],
         )
         token_hex.assert_called_with(16)
-        self.assertEqual(token_hex.call_count, 3)
+        self.assertEqual(token_hex.call_count, 4)
 
     def test_sales_reales_distintas(self):
         self._checklist()
         self._evidencia(FOTO)
         self._evidencia(FOTO_2)
         m = self._construir()
-        sales = [m['hojas'][0]['metadatos']['sal'], m['hojas'][1]['metadatos']['sal'], m['hojas'][2]['sal']]
+        sales = [*(h['metadatos']['sal'] for h in m['hojas'][:3]), m['hojas'][3]['sal']]
         for sal in sales:
             self.assertRegex(sal, _SAL_HEX)
-        self.assertEqual(len(set(sales)), 3)
+        self.assertEqual(len(set(sales)), 4)
 
     def test_el_checklist_va_sellado_en_la_ultima_hoja(self):
         from .services.checklist import checklist_canonico
@@ -291,7 +294,7 @@ class GenerarV2Test(TestCase):
         PuntoInspeccion.objects.filter(pk=horno.pk).update(resultado='DANO', nota='Quemado')
         ev = self._evidencia(FOTO, punto=horno)
         m = self._construir()
-        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'checklist'])
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['foto', 'inspeccion', 'checklist'])
         self.assertEqual(m['hojas'][0]['metadatos']['punto'], horno.pk)
         ultima = m['hojas'][-1]
         self.assertEqual(set(ultima), {'tipo', 'checklist', 'sal'})
@@ -302,12 +305,12 @@ class GenerarV2Test(TestCase):
 
     def test_sin_checklist_no_hay_hoja_de_checklist(self):
         self._evidencia(FOTO)
-        self.assertEqual([h['tipo'] for h in self._construir()['hojas']], ['foto'])
+        self.assertEqual([h['tipo'] for h in self._construir()['hojas']], ['foto', 'inspeccion'])
 
     def test_checklist_sin_fotos_tambien_se_sella(self):
         self._checklist()
         m = self._construir()
-        self.assertEqual([h['tipo'] for h in m['hojas']], ['checklist'])
+        self.assertEqual([h['tipo'] for h in m['hojas']], ['inspeccion', 'checklist'])
         self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
 
     def test_cada_dato_declarado_cambia_la_raiz(self):
@@ -337,7 +340,7 @@ class GenerarV2Test(TestCase):
                         modelo.objects.filter(pk=pk).update(**antes)
                     self.assertEqual(self._construir()['raiz'], base)
 
-    def test_congelar_guarda_el_v2(self):
+    def test_congelar_guarda_lo_construido(self):
         from .services.manifiesto import congelar_manifiesto
         self._checklist()
         self._evidencia(FOTO, estancia='Cocina')
@@ -345,7 +348,7 @@ class GenerarV2Test(TestCase):
         congelar_manifiesto(self.insp.pk)
         self.insp.refresh_from_db()
         m = self.insp.manifiesto
-        self.assertEqual(m['version'], 2)
+        self.assertEqual(m['version'], 3)
         self.assertEqual(self.insp.manifiesto_raiz, m['raiz'])
         self.assertEqual(m['raiz'], merkle.raiz(hojas_del_manifiesto(m)).hex())
         # Congelado: un cambio posterior no lo recalcula
@@ -365,7 +368,7 @@ class GenerarV2Test(TestCase):
         self._checklist()
         self._evidencia(FOTO)
         self._evidencia(FOTO_2)
-        self.assertEqual(leer_manifiesto(self._construir()), (2, 2))
+        self.assertEqual(leer_manifiesto(self._construir()), (3, 2))
         v1 = {'hojas': [{'evidencia': 1, 'sha256': FOTO}, {'evidencia': 2, 'sha256': FOTO_2}]}
         self.assertEqual(leer_manifiesto(v1), (1, 2))
         for ilegible in (None, ['no', 'dict'], {'version': 4, 'hojas': []}, {'hojas': 'x'},
@@ -385,7 +388,7 @@ class GenerarV2Test(TestCase):
             f'estancia, descripcion de la evidencia {ev.pk}', 'el checklist',
         ])
 
-    def test_reabrir_un_v2_archiva_lo_sellado_sin_copia_de_la_bd(self):
+    def test_reabrir_archiva_lo_sellado_sin_copia_de_la_bd(self):
         from .services.manifiesto import reabrir_manifiesto
         self._checklist()
         self._evidencia(FOTO, estancia='Cocina')
@@ -396,7 +399,7 @@ class GenerarV2Test(TestCase):
         self.insp.refresh_from_db()
         archivado = self.insp.manifiestos_anteriores[-1]
         self.assertEqual(archivado['manifiesto'], sellado)
-        self.assertEqual([h['tipo'] for h in archivado['manifiesto']['hojas']], ['foto', 'checklist'])
+        self.assertEqual([h['tipo'] for h in archivado['manifiesto']['hojas']], ['foto', 'inspeccion', 'checklist'])
         self.assertEqual(archivado['raiz'], merkle.raiz(hojas_del_manifiesto(archivado['manifiesto'])).hex())
         # El checklist sellado ya va dentro: una copia de la BD podría contradecirlo
         self.assertNotIn('checklist', archivado)

@@ -356,10 +356,10 @@ class MerkleTest(TestCase):
 # ---------------------------------------------------------------------------
 
 def _raiz_comprobada(test, manifiesto, *hashes):
-    """Raíz de un manifiesto generado (v2, sales aleatorias): se recalcula desde sus hojas,
+    """Raíz de un manifiesto generado (v3, sales aleatorias): se recalcula desde sus hojas,
     que tienen que sellar exactamente esas fotos y en ese orden."""
     from .services.verificador_paquete import hojas_del_manifiesto
-    test.assertEqual(manifiesto['version'], 2)
+    test.assertEqual(manifiesto['version'], 3)
     test.assertEqual([h['sha256'] for h in manifiesto['hojas'] if h['tipo'] == 'foto'], list(hashes))
     raiz = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
     test.assertEqual(manifiesto['raiz'], raiz)
@@ -403,13 +403,14 @@ class ManifiestoTest(_ConInspeccion, TestCase):
         self._evidencia('no-es-un-hash')
         e2 = self._evidencia(HASH_A.upper())
         m = construir_manifiesto(self.inspeccion)
-        self.assertEqual(m['version'], 2)
+        self.assertEqual(m['version'], 3)
         self.assertEqual(m['inspeccion'], self.inspeccion.pk)
         self.assertEqual(m['arbol'], 'RFC6962-SHA256')
-        self.assertEqual([(h['tipo'], h['evidencia'], h['sha256']) for h in m['hojas']], [
+        self.assertEqual([(h['tipo'], h['evidencia'], h['sha256']) for h in m['hojas'][:-1]], [
             ('foto', e1.pk, HASH_B),
             ('foto', e2.pk, HASH_A),
         ])
+        self.assertEqual(m['hojas'][-1]['tipo'], 'inspeccion')
         _raiz_comprobada(self, m, HASH_B, HASH_A)
 
     @patch('inspecciones.services.manifiesto.solicitar_sello_tiempo')

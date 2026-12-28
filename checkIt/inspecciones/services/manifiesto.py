@@ -2,8 +2,9 @@
 Manifiesto Merkle por inspección.
 
 Al completarse la inspección se congela, en la misma transacción, la lista
-ordenada de sus evidencias (hash de la foto y metadatos declarados con sal) y,
-si lo hay, el checklist (manifiesto v2, ADR-005), y después se sella con la TSA del perfil
+ordenada de sus evidencias (hash de la foto y metadatos declarados con sal), el
+tipo de inspección con la raíz de aquella con la que se compara y, si lo hay, el
+checklist (manifiesto v3, ADR-005 y ADR-008), y después se sella con la TSA del perfil
 ``manifiesto`` solo la raíz del árbol: un sello por inspección en vez de uno
 por foto. Cada foto se puede probar después con su ruta de inclusión (ver
 services/merkle.py).
@@ -35,9 +36,11 @@ from .verificador_paquete import (
 
 logger = logging.getLogger(__name__)
 
-VERSION_MANIFIESTO = 2
+VERSION_MANIFIESTO = 3
 _BYTES_SAL = 16
 _HASH_HEX = re.compile(r'^[0-9a-f]{64}$')
+# La de un manifiesto sin hojas: es siempre la misma y no identifica ninguna inspección
+_EMPTY_ROOT = merkle.raiz([]).hex()
 
 _CAMPOS_VACIOS = {
     'manifiesto': None,
@@ -58,7 +61,7 @@ CAMPOS_AL_REABRIR = (*_CAMPOS_VACIOS, 'manifiestos_anteriores')
 
 
 class ManifiestoNoSellable(ValueError):
-    """Alguna hoja no cumple el formato v2 (p. ej. supera el tope de bytes): mejor no
+    """Alguna hoja no cumple el formato (p. ej. supera el tope de bytes): mejor no
     completar que sellar algo que verificar.py no podría comprobar."""
 
 
@@ -84,9 +87,32 @@ def _declarados(inspeccion):
         }
 
 
+def _sealed_baseline(inspeccion):
+    """La referencia de una salida tal como se sella: su número y su raíz, o None.
+
+    La raíz solo si ya tiene sello de tiempo: entonces, si reabren la referencia, se archiva y
+    se puede seguir enseñando. Sin una que sirva es null, y el acta lo dice: completar no se
+    bloquea nunca por la referencia, que el operario no puede arreglar."""
+    baseline_id = inspeccion.baseline_id
+    if baseline_id is None:
+        return None
+    if inspeccion.kind != Inspeccion.Kind.CHECK_OUT or baseline_id >= inspeccion.pk:
+        # La API y el admin no lo permiten, y verificar.py rechazaría el manifiesto
+        logger.error('Inspección %s: su referencia %s no es válida y no se sella', inspeccion.pk, baseline_id)
+        return None
+    # De la base de datos y en una sola fila: la raíz y el sello tienen que ser del mismo momento
+    raiz = Inspeccion.objects.filter(
+        pk=baseline_id, propiedad_id=inspeccion.propiedad_id, manifiesto_tsa_token__isnull=False,
+    ).values_list('manifiesto_raiz', flat=True).first()
+    if not raiz or not _HASH_HEX.match(raiz) or raiz == _EMPTY_ROOT:
+        raiz = None
+    return {'inspeccion': baseline_id, 'raiz': raiz}
+
+
 def construir_manifiesto(inspeccion):
-    """Manifiesto v2 (ADR-005): una hoja por foto con sus metadatos declarados y su sal,
-    ordenadas por id de evidencia, más una hoja final con el checklist si lo hay. La raíz
+    """Manifiesto v3 (ADR-005 y ADR-008): una hoja por foto con sus metadatos declarados y su
+    sal, ordenadas por id de evidencia; una con el tipo de la inspección, su propiedad y su
+    referencia; y una final con el checklist si lo hay. La raíz
     (RFC 6962, hex) la calcula la misma referencia que usa verificar.py."""
     from .checklist import checklist_canonico
 
@@ -103,6 +129,13 @@ def construir_manifiesto(inspeccion):
                 'Evidencia %s sin hash SHA-256 válido: queda fuera del manifiesto de la inspección %s',
                 evidencia_id, inspeccion.pk,
             )
+    hojas.append({'tipo': 'inspeccion', 'metadatos': {
+        'inspeccion': inspeccion.pk,
+        'propiedad': inspeccion.propiedad_id,
+        'kind': inspeccion.kind or None,
+        'baseline': _sealed_baseline(inspeccion),
+        'sal': _sal(),
+    }})
     checklist = checklist_canonico(inspeccion)
     if checklist is not None:
         hojas.append({'tipo': 'checklist', 'checklist': checklist, 'sal': _sal()})
@@ -149,6 +182,13 @@ def diferencias_con_lo_sellado(inspeccion):
             diferencias.append('la inspección')
         if sealed['propiedad'] != inspeccion.propiedad_id:
             diferencias.append('la propiedad')
+        if sealed['kind'] != (inspeccion.kind or None):
+            diferencias.append('el tipo de inspección')
+        sealed_id = sealed['baseline']['inspeccion'] if sealed['baseline'] else None
+        # Borrar la referencia deja el campo vacío: no es un cambio de lo sellado
+        deleted = inspeccion.baseline_id is None and not Inspeccion.objects.filter(pk=sealed_id).exists()
+        if sealed_id != inspeccion.baseline_id and not deleted:
+            diferencias.append('la inspección de referencia')
     for hoja in manifiesto['hojas']:
         if hoja['tipo'] == 'inspeccion':
             continue

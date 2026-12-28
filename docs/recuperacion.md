@@ -40,6 +40,9 @@ documentación el 8 dic 2026 ([rollbacks](https://render.com/docs/rollbacks),
    `RunPython.noop`: la vuelta no toca los datos ya rellenados). Deshacer una que añadió
    columnas o tablas borra lo que se guardó en ellas; lo borrado solo vuelve con la
    exportación o con el apartado 4.
+   La `inspecciones` 0018 (tipo y referencia) no hace falta deshacerla: la versión anterior
+   funciona con ella, y deshacerla borraría esos datos. Con una excepción: esa versión no
+   puede borrar una inspección que sea la referencia de otra (da 500 y no se borra nada).
 4. Render guarda un número limitado de artefactos según el plan del workspace: solo se puede
    volver a deploys recientes.
 

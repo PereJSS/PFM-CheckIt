@@ -212,7 +212,9 @@ class MigracionClaveTest(TransactionTestCase):
         self.assertIsNone(tardia.clave_verificacion)
 
         MigrationExecutor(connection).migrate([('inspecciones', '0012_clave_verificacion_unica')])
-        self.assertRegex(Inspeccion.objects.get(pk=tardia.pk).clave_verificacion, r'^[0-9a-f]{64}$')
+        # Solo esa columna: las añadidas en migraciones posteriores aún no existen aquí
+        clave = Inspeccion.objects.values_list('clave_verificacion', flat=True).get(pk=tardia.pk)
+        self.assertRegex(clave, r'^[0-9a-f]{64}$')
 
 
 class PruebaDeInclusionTest(_Base):
@@ -225,8 +227,8 @@ class PruebaDeInclusionTest(_Base):
         raiz = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
         for indice, h in enumerate(hashes):
             m = self._consultar(h)['manifiestos'][0]
-            self.assertEqual((m['version'], m['indice'], m['total'], m['raiz']), (2, indice, total, raiz))
-            # Como el navegador: la hoja v2 sale de la foto y del hash de sus metadatos
+            self.assertEqual((m['version'], m['indice'], m['total'], m['raiz']), (3, indice, total + 1, raiz))
+            # Como el navegador: la hoja de una foto sale de la foto y del hash de sus metadatos
             hoja = b'\x01' + bytes.fromhex(h) + bytes.fromhex(m['metadatos_sha256'])
             self.assertTrue(merkle.verificar_inclusion(
                 hoja, m['indice'], m['total'], [bytes.fromhex(p) for p in m['prueba']],
@@ -260,8 +262,8 @@ class PruebaDeInclusionTest(_Base):
         self._evidencia(_hash(1), estancia='Cocina secreta')
         self._completar()
         m = self._consultar(_hash(1))['manifiestos'][0]
-        self.assertEqual((m['version'], m['arbol'], m['vigente']), (2, 'RFC6962-SHA256', True))
-        # Lo generado al completar es v2: hash con sal de los metadatos, nunca los metadatos
+        self.assertEqual((m['version'], m['arbol'], m['vigente']), (3, 'RFC6962-SHA256', True))
+        # Al navegador solo llega el hash con sal de los metadatos, nunca los metadatos
         hoja = Inspeccion.objects.get(pk=self.inspeccion.pk).manifiesto['hojas'][0]
         self.assertEqual(m['metadatos_sha256'], metadatos_sha256(hoja))
         self.assertNotIn('Cocina', json.dumps(m))
@@ -533,7 +535,7 @@ class ContratoHttpTest(_Base):
         self._evidencia(_hash(1).upper(), tsa_token=b'token-foto')
         self.assertEqual(base64.b64decode(self._consultar(_hash(1))['sello_individual']['token']), b'token-foto')
         self._completar()
-        self.assertEqual(self._consultar(_hash(1))['manifiestos'][0]['total'], 1)
+        self.assertEqual(self._consultar(_hash(1))['manifiestos'][0]['total'], 2)
 
     def test_ninguna_respuesta_se_guarda_en_caches_intermedias(self):
         # Cambia al reabrir; un 404 guardado negaría una foto subida después
@@ -636,7 +638,7 @@ class TrabajoAcotadoTest(_Base):
         self.assertEqual(data['anomalias'], 2)
         self.assertTrue(data['truncado'])
 
-    @patch('inspecciones.services.verificacion.MAX_HOJAS_POR_PETICION', 5)
+    @patch('inspecciones.services.verificacion.MAX_HOJAS_POR_PETICION', 6)  # las del vigente: 5 fotos y la inspección
     def test_el_vigente_tiene_prioridad_sobre_el_archivo(self):
         hashes = [_hash(n) for n in range(1, 6)]
         for h in hashes:

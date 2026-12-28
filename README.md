@@ -353,6 +353,13 @@ Una plantilla es `{"estancias": [{"nombre", "puntos": [{"texto", "requiere_foto"
 | GET       | /inspecciones/{id}/paquete-probatorio/  | ZIP del expediente verificable sin CheckIt (409 si falta algo)   | JWT (admin propietario) |
 | POST      | /inspecciones/{id}/evidencias/          | Sube evidencia; el servidor calcula su SHA-256 y rechaza un `hash_sha256` que no coincida. Repetir el mismo envío (misma foto y mismos datos) devuelve `200` con la evidencia ya guardada, sin duplicarla | JWT (operario asignado o admin propietario) |
 
+**Entrada y salida (ADR-008).** Los dos campos son opcionales:
+
+- `kind`: `CHECK_IN`, `CHECK_OUT` o `null` (sin especificar).
+- `baseline`: en una salida, el id de la inspección con la que se compara. Tiene que ser anterior, estar completada y ser de la misma propiedad, sea del tipo que sea. Al crear una salida sin mandar `baseline` se elige la última completada; con `null`, ninguna. Una inspección de otro cliente responde lo mismo que una que no existe (`400`).
+
+Con la inspección completada, `kind`, `baseline` y `propiedad` no se pueden cambiar (`409`), y una inspección que es referencia de otra no puede cambiar de propiedad. `compared_by_count` dice cuántas se comparan con ella: al borrarla, esas se quedan sin `baseline`, pero su manifiesto conserva el número y la raíz.
+
 ### Auditoría pública
 
 | Método | Ruta               | Descripción                            | Auth    |
@@ -430,7 +437,7 @@ Seguridad:
 - **Datos mínimos (RGPD):** de `data` solo se guarda `property_id`, y solo en `reservation.checkout`; lo demás que mande el PMS (p. ej. datos del huésped) se descarta al recibirlo. `event_id`, `provider`, `event_type` y `property_id` se guardan tal cual: no deben llevar datos personales.
 - Los eventos en `ERROR` o `IGNORADO` se borran a los `WEBHOOK_EVENTOS_RETENCION_DIAS` días del último intento. Los `PROCESADO` se conservan, porque evitan que un reenvío duplique la inspección.
 
-Procesamiento (`integraciones/tasks.py`): `reservation.checkout` crea una inspección `PENDIENTE` sin operario, que el admin asigna desde el panel. Si la propiedad no existe el evento queda en `ERROR` (visible en `/integraciones/eventos/`); otros tipos de evento quedan en `IGNORADO`. Si el broker Redis no responde (timeout de 2 s), el evento se procesa en línea para no perderlo. Si el procesamiento falla en línea o tras los 3 reintentos de Celery, el evento queda en `ERROR` con el motivo, y el PMS puede reenviarlo.
+Procesamiento (`integraciones/tasks.py`): `reservation.checkout` crea una inspección de salida (`CHECK_OUT`) `PENDIENTE` y sin operario, que el admin asigna desde el panel. Se compara con la última inspección completada de la propiedad, si la hay. Si la propiedad no existe el evento queda en `ERROR` (visible en `/integraciones/eventos/`); otros tipos de evento quedan en `IGNORADO`. Si el broker Redis no responde (timeout de 2 s), el evento se procesa en línea para no perderlo. Si el procesamiento falla en línea o tras los 3 reintentos de Celery, el evento queda en `ERROR` con el motivo, y el PMS puede reenviarlo.
 
 ---
 
@@ -451,13 +458,16 @@ Payload:
 
 ```json
 {"event_id": "…", "tipo": "manifiesto.sellado", "fecha": "…", "ocurrido": "…", "secuencia": 42,
- "data": {"inspeccion_id": 1, "propiedad_id": 2, "external_id": "LISTING-42", "estado": "COMPLETADA", "pdf_estado": "PENDIENTE",
-          "manifiesto": {"raiz": "9f86…", "version": 2, "hojas": 13, "evidencias": 12, "tsa_token": "MIIE…", "tsa_timestamp": "2026-10-22T09:15:03+00:00",
+ "data": {"inspeccion_id": 7, "propiedad_id": 2, "external_id": "LISTING-42", "estado": "COMPLETADA", "pdf_estado": "PENDIENTE",
+          "kind": "CHECK_OUT", "baseline": {"inspeccion_id": 1, "raiz": "3b1c…"},
+          "manifiesto": {"raiz": "9f86…", "version": 3, "hojas": 13, "evidencias": 12, "tsa_token": "MIIE…", "tsa_timestamp": "2026-10-22T09:15:03+00:00",
                          "tsa_url": "https://freetsa.org/tsr", "tsa_cualificada": false, "tsa_verificado": true,
                          "raiz_anterior": null}}}
 ```
 
 `version` es la del manifiesto (1, 2 o 3) y `evidencias`, el número de fotos selladas. Desde v2, `hojas` cuenta además la hoja del checklist, si lo hay, y en v3 la de la inspección. Si el manifiesto guardado no se puede leer, ambos van a `null`. El webhook no lleva los metadatos sellados ni las sales: para eso está el paquete probatorio.
+
+**Entrada y salida.** `kind` es `CHECK_IN`, `CHECK_OUT` o `null` (sin especificar). En una salida, `baseline` es la inspección con la que se compara (`inspeccion_id` y `raiz`), o `null` si no hay ninguna. Con la inspección completada son los datos sellados, aunque la referencia se borre después. `raiz` va a `null` si la inspección no está completada o si la referencia no tenía entonces una raíz con sello de tiempo.
 
 **Checklist.** Si la inspección tiene checklist, `data` lleva el bloque `checklist`: `plantilla`, `plantilla_version`, los recuentos (`puntos`, `ok`, `danos`, `no_aplica`, `sin_marcar`) y `lista_danos` (`punto_id`, `estancia`, `punto`, `evidencias`). No lleva las notas del operario, que son texto libre y pueden contener datos personales.
 
@@ -514,7 +524,7 @@ celery -A core worker --loglevel=info
 
 ### Manifiesto Merkle por inspección
 
-Al pasar una inspección a `COMPLETADA` se congela su manifiesto (versión 2, ADR-005): una hoja por evidencia, ordenadas por id, que sella el SHA-256 de la foto junto con lo que declaró el operario (`estancia`, `descripcion`, `punto`, `capturada_en`) y una sal aleatoria de 16 bytes; si hay checklist, una última hoja lo sella. El byte inicial de cada hoja (`0x01` foto, `0x02` checklist) separa los tipos, y la raíz es la de su árbol Merkle (RFC 6962: prefijo `0x00` en hojas y `0x01` en nodos). La referencia del formato es `inspecciones/services/verificador_paquete.py`, que viaja en el paquete como `verificar.py`. Los manifiestos v1 (solo el hash de cada foto) se siguen leyendo y verificando. También se lee ya el v3 (ADR-008), que todavía no se genera: añade, entre las fotos y el checklist, una hoja `0x03` con el número de la inspección, el de su propiedad, el tipo (entrada o salida), el número y la raíz de la inspección con la que se compara y su sal. Sellar los datos declarados prueba que no cambiaron después, no que sean ciertos: `capturada_en` sigue siendo la hora del dispositivo, sin certificar. Solo se sella la raíz, con la TSA de `TSA_MANIFIESTO_*`: un sello por inspección en vez de uno por foto. El manifiesto y su token se guardan en la inspección y el PDF muestra la raíz, la hora certificada y si el sello es cualificado. El congelado ocurre en la misma transacción que el cambio de estado y bloquea la fila de la inspección, así que una subida simultánea o entra en el manifiesto o recibe `409`: una inspección completada no admite evidencias nuevas. Si un administrador la reabre, el manifiesto sellado se archiva en `manifiestos_anteriores` y el siguiente completado congela y sella uno nuevo. Cada foto se puede probar después con su ruta de inclusión (`inspecciones/services/merkle.py`).
+Al pasar una inspección a `COMPLETADA` se congela su manifiesto (versión 3, ADR-005 y ADR-008): una hoja por evidencia, ordenadas por id, que sella el SHA-256 de la foto junto con lo que declaró el operario (`estancia`, `descripcion`, `punto`, `capturada_en`) y una sal aleatoria de 16 bytes; una hoja con el número de la inspección, el de su propiedad, el tipo (entrada, salida o sin especificar) y, en una salida, el número y la raíz de la inspección con la que se compara; y, si hay checklist, una última hoja lo sella. La raíz de la referencia solo se incluye si ya tiene sello de tiempo; si no, va a `null` y la inspección se completa igual. El byte inicial de cada hoja (`0x01` foto, `0x02` checklist, `0x03` inspección) separa los tipos, y la raíz es la de su árbol Merkle (RFC 6962: prefijo `0x00` en hojas y `0x01` en nodos). La referencia del formato es `inspecciones/services/verificador_paquete.py`, que viaja en el paquete como `verificar.py`. Los manifiestos v1 (solo el hash de cada foto) y v2 (sin la hoja de la inspección) se siguen leyendo y verificando. Sellar los datos declarados prueba que no cambiaron después, no que sean ciertos: `capturada_en` sigue siendo la hora del dispositivo, sin certificar. Solo se sella la raíz, con la TSA de `TSA_MANIFIESTO_*`: un sello por inspección en vez de uno por foto. El manifiesto y su token se guardan en la inspección y el PDF muestra la raíz, la hora certificada y si el sello es cualificado. El congelado ocurre en la misma transacción que el cambio de estado y bloquea la fila de la inspección, así que una subida simultánea o entra en el manifiesto o recibe `409`: una inspección completada no admite evidencias nuevas. Si un administrador la reabre, el manifiesto sellado se archiva en `manifiestos_anteriores` y el siguiente completado congela y sella uno nuevo. Cada foto se puede probar después con su ruta de inclusión (`inspecciones/services/merkle.py`).
 
 Cada token TSA, de foto o de manifiesto, se verifica antes de guardarlo: nonce, hash sellado y firma (contra `TSA_CERT` / `TSA_MANIFIESTO_CERT` si están definidos).
 
