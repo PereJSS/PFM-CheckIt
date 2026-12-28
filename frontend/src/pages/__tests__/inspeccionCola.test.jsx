@@ -371,3 +371,13 @@ describe("InspectionPage: de la franja a las fotos rechazadas", () => {
     expect(document.activeElement).toBe(bar);
   });
 });
+
+describe("InspectionPage: cabecera de la inspección abierta", () => {
+  it("dice si es de entrada o de salida", async () => {
+    api.get.mockResolvedValue({
+      data: [{ id: 5, estado: "EN_PROGRESO", propiedad_nombre: "Piso Centro", kind: "CHECK_OUT" }],
+    });
+    await abrirInspeccion();
+    expect(screen.getByRole("heading", { level: 1, name: "Piso Centro #5 Salida" })).toBeTruthy();
+  });
+});

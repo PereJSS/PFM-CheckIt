@@ -333,3 +333,59 @@ describe("Admin: formularios de propiedades y operarios", () => {
     expect(screen.getByLabelText(/^Usuario/).value).toBe("juan");
   });
 });
+
+describe("AdminPage: entrada y salida", () => {
+  const OUT = { ...CON, id: 12, kind: "CHECK_OUT", baseline: 9, operario: null, operario_nombre: null };
+  const DONE = { ...CON, id: 9, kind: "CHECK_IN", baseline: null, estado: "COMPLETADA" };
+  beforeEach(() => {
+    const rutas = { ...RUTAS, "/inspecciones/": [OUT, DONE, SIN], "/usuarios/operarios/": [{ id: 5, nombre: "Ana" }] };
+    api.get.mockImplementation((url) => Promise.resolve({ data: rutas[url] ?? [] }));
+    api.patch.mockResolvedValue({ data: {} });
+  });
+  const fila = async (id) => within((await screen.findByText(`#${id}`)).closest("tr"));
+
+  it("cada fila dice si es entrada o salida y con cuál se compara", async () => {
+    render(<AdminPage />);
+    expect((await fila(12)).getByText("Salida")).toBeTruthy();
+    expect((await fila(12)).getByText("Se compara con #9")).toBeTruthy();
+    expect((await fila(9)).getByText("Entrada")).toBeTruthy();
+    const antigua = await fila(8); // servidor anterior: sin los campos nuevos
+    expect(antigua.queryByText(/Entrada|Salida|Se compara/)).toBeNull();
+  });
+
+  it("solo las abiertas se pueden editar", async () => {
+    render(<AdminPage />);
+    expect((await fila(12)).getByRole("button", { name: "Editar la inspección 12" })).toBeTruthy();
+    expect((await fila(9)).queryByRole("button", { name: /^Editar/ })).toBeNull();
+  });
+
+  it("al guardar la edición, recarga y devuelve el foco al botón de su fila", async () => {
+    render(<AdminPage />);
+    await userEvent.click((await fila(12)).getByRole("button", { name: "Editar la inspección 12" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Operario" }), "5");
+    const cargas = () => api.get.mock.calls.filter((c) => c[0] === "/inspecciones/").length;
+    const antes = cargas();
+    await userEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(api.patch).toHaveBeenCalledWith("/inspecciones/12/", { operario: 5 });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Guardar cambios" })).toBeNull());
+    expect(cargas()).toBe(antes + 1);
+    expect(document.activeElement).toBe((await fila(12)).getByRole("button", { name: "Editar la inspección 12" }));
+  });
+
+  it("una salida nueva propone la última completada del piso", async () => {
+    render(<AdminPage />);
+    await fila(9);
+    await userEvent.click(screen.getByRole("button", { name: "+ Nueva inspección" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Propiedad" }), "1");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Tipo" }), "CHECK_OUT");
+    expect(screen.getByRole("combobox", { name: "Comparar con" }).value).toBe("9");
+  });
+
+  it("editar otra fila con el formulario abierto cambia de inspección", async () => {
+    render(<AdminPage />);
+    await userEvent.click((await fila(12)).getByRole("button", { name: "Editar la inspección 12" }));
+    await userEvent.click((await fila(8)).getByRole("button", { name: "Editar la inspección 8" }));
+    expect(screen.getByRole("heading", { name: /^Editar la inspección #8/ })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Tipo" }).value).toBe("");
+  });
+});
