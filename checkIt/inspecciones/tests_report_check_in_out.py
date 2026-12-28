@@ -92,6 +92,8 @@ class ReportCheckInOutTest(_WithInspection, TestCase):
         self.assertIn(f'Sello de su raíz {pdf_generator._datetime(SEALED_AT)}', text)
         self.assertIn('se reabrió', text)
         self.assertNotIn('ya no coincide', text)
+        # CheckIt no sabe si alguien comparó nada: solo qué referencia tenía puesta
+        self.assertNotIn('se comparó', text)
 
     def test_deleted_baseline_is_still_named(self):
         self._seal_base()
@@ -124,6 +126,19 @@ class ReportCheckInOutTest(_WithInspection, TestCase):
         self.assertIn('Tipo de inspección Entrada', text)
         self.assertIn('ya no coincide con lo sellado', text)
         self.assertIn('el tipo de inspección', text)
+
+    def test_stored_manifest_that_does_not_give_its_root(self):
+        self._seal_base()
+        self._check_out()
+        self.insp.refresh_from_db()
+        manifest = self.insp.manifiesto
+        leaf = next(h for h in manifest['hojas'] if h['tipo'] == 'inspeccion')
+        leaf['metadatos'].update(kind='CHECK_IN', baseline=None)
+        Inspeccion.objects.filter(pk=self.insp.pk).update(manifiesto=manifest, kind='CHECK_IN', baseline=None)
+        with self.assertLogs('inspecciones.services.pdf_generator', level='ERROR'):
+            text = self._report()
+        self.assertIn('ya no coincide con lo sellado', text)
+        self.assertIn('el manifiesto guardado no da su raíz', text)
 
     def test_nothing_from_another_client(self):
         self._seal_base()

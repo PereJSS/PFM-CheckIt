@@ -462,7 +462,7 @@ _TEXTOS_LEEME[3] = {
         'Si la raíz de «baseline» está en el paquete de la otra inspección, su contenido es el que\n'
         'había al completar esta. Si aquella se reabrió después, esa raíz estará en su carpeta\n'
         'manifiestos_anteriores/. Sin raíz (null), la otra inspección no tenía entonces un\n'
-        'manifiesto con el que comprobarla.\n'
+        'manifiesto con sello de tiempo que se pudiera usar.\n'
         'No demuestra que no hubiera otra inspección entre medias.'
     ),
     'hora': _TEXTOS_LEEME[2]['hora'].replace('En la versión 2 queda', 'En la versión 3 queda'),

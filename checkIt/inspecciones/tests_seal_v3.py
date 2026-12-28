@@ -11,7 +11,7 @@ from users.models import User
 
 from . import tests_paquete
 from .models import Inspeccion
-from .services.manifiesto import diferencias_con_lo_sellado, reabrir_manifiesto
+from .services.manifiesto import construir_manifiesto, diferencias_con_lo_sellado, reabrir_manifiesto
 from .services.verificacion import buscar
 from .services.verificador_paquete import inspection_data
 from .tests_check_in_out import _TwoClients
@@ -69,7 +69,9 @@ class SealedInspectionTest(_TwoClients, TestCase):
         target = self._new(kind='CHECK_OUT', baseline=base)
         target.baseline.manifiesto_raiz  # deja la referencia cargada en la instancia
         reabrir_manifiesto(base.pk)
-        self.assertEqual(self._sealed(self._complete(target))['baseline'], {'inspeccion': base.pk, 'raiz': None})
+        # Directo: congelar_manifiesto vuelve a leer la inspección, y no llegaría la de memoria
+        sealed = inspection_data(construir_manifiesto(target))
+        self.assertEqual(sealed['baseline'], {'inspeccion': base.pk, 'raiz': None})
 
     def test_without_a_usable_root_it_is_null_and_completing_works(self):
         unsealed, moved = self._base(seal=False), self._base()

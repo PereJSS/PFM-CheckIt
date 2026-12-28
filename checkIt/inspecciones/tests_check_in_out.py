@@ -2,7 +2,9 @@
 from unittest.mock import patch
 
 from django.contrib.admin.sites import site
+from django.db import connection
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -176,6 +178,93 @@ class UpdateTest(_Api):
         target.refresh_from_db()
         self.assertEqual((target.kind, target.estado), (None, COMPLETED))
 
+    def _patch_meanwhile(self, target, meanwhile, **data):
+        """PATCH que leyó la inspección antes de que otra petición hiciera `meanwhile`."""
+        from .views import InspeccionViewSet
+        original = InspeccionViewSet.perform_update
+
+        def other_first(view, serializer):
+            meanwhile()
+            return original(view, serializer)
+        with patch.object(InspeccionViewSet, 'perform_update', other_first):
+            return self._patch(target, **data)
+
+    def _set(self, inspection, **fields):
+        return lambda: Inspeccion.objects.filter(pk=inspection.pk).update(**fields)
+
+    def test_completing_seals_what_was_changed_meanwhile(self):
+        base, target = self._inspection(), self._inspection(done=False)
+        self.client.force_authenticate(self.operario)
+        r = self._patch_meanwhile(target, self._set(target, kind='CHECK_OUT', baseline=base), estado=COMPLETED)
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        target.refresh_from_db()
+        self.assertEqual((target.kind, target.baseline_id), ('CHECK_OUT', base.pk))
+        sealed = next(h for h in target.manifiesto['hojas'] if h['tipo'] == 'inspeccion')['metadatos']
+        self.assertEqual((sealed['kind'], sealed['baseline']['inspeccion']), ('CHECK_OUT', base.pk))
+
+    def test_an_unrelated_change_keeps_what_others_changed(self):
+        target = self._inspection(done=False)
+        second = User.objects.create_user(
+            username='worker_a2', password='x', role=User.Role.OPERARIO, administrador=self.admin,
+        )
+        changes = {'kind': 'CHECK_IN', 'propiedad': self.flat2, 'estado': COMPLETED}
+        r = self._patch_meanwhile(target, self._set(target, **changes), operario=second.pk)
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        target.refresh_from_db()
+        self.assertEqual({f: getattr(target, f) for f in changes}, changes)
+        self.assertEqual(target.operario_id, second.pk)
+
+    def test_two_changes_that_do_not_fit_together(self):
+        base = self._inspection()
+        target = self._inspection(done=False, kind='CHECK_OUT')
+        r = self._patch_meanwhile(target, self._set(target, kind='CHECK_IN'), baseline=base.pk)
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('baseline', r.data)
+        target.refresh_from_db()
+        self.assertEqual((target.kind, target.baseline_id), ('CHECK_IN', None))
+
+    def test_reopened_meanwhile_still_checks_the_rules(self):
+        foreign_kind = self._inspection(flat=self.flat2)
+        target = self._inspection(kind='CHECK_OUT')
+        r = self._patch_meanwhile(target, self._set(target, estado='EN_PROGRESO'), baseline=foreign_kind.pk)
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_baseline_deleted_or_moved_meanwhile(self):
+        for label in ('deleted', 'moved'):
+            base = self._inspection()
+            target = self._inspection(done=False, kind='CHECK_OUT')
+            change = base.delete if label == 'deleted' else self._set(base, propiedad=self.flat2)
+            with self.subTest(label):
+                r = self._patch_meanwhile(target, change, baseline=base.pk)
+                self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('baseline', r.data)
+
+    def test_baseline_deleted_while_creating(self):
+        from .views import InspeccionViewSet
+        original = InspeccionViewSet.perform_create
+        base = self._inspection()
+
+        def delete_first(view, serializer):
+            Inspeccion.objects.filter(pk=base.pk).delete()
+            return original(view, serializer)
+        with patch.object(InspeccionViewSet, 'perform_create', delete_first):
+            r = self._create(kind='CHECK_OUT', baseline=base.pk)
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_deleted_meanwhile_is_a_404(self):
+        target = self._inspection(done=False)
+        r = self._patch_meanwhile(target, Inspeccion.objects.filter(pk=target.pk).delete, kind='CHECK_IN')
+        self.assertEqual(r.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_counts_once_per_inspection(self):
+        # En el GROUP BY, la subconsulta se repetiría por cada punto del checklist
+        self._inspection()
+        with CaptureQueriesContext(connection) as queries:
+            self.client.get('/api/v1/inspecciones/')
+        listing = next(q['sql'] for q in queries if 'ck_puntos' in q['sql'])
+        self.assertNotRegex(listing.split('GROUP BY')[-1], r'cb_count|COUNT|, \d')
+        self.assertEqual(listing.count('GROUP BY'), 1)
+
     def test_a_baseline_in_use_cannot_change_flat(self):
         base = self._inspection()
         self._inspection(done=False, kind='CHECK_OUT', baseline=base)
@@ -236,13 +325,11 @@ class AdminFormTest(_TwoClients, TestCase):
         })
 
     def test_same_rules_as_the_api(self):
-        target = self._inspection(done=False)
-        good = self._inspection()
-        Inspeccion.objects.filter(pk=good.pk).delete()
         base = self._inspection(flat=self.foreign_flat)
+        target = self._inspection(done=False)
         form = self._form(target, kind='CHECK_OUT', baseline=base.pk)
         self.assertFalse(form.is_valid())
-        self.assertIn('baseline', form.errors)
+        self.assertIn('otra propiedad', str(form.errors['baseline']))
 
     def test_valid_change_stores_null_and_not_empty(self):
         target = self._inspection(done=False)

@@ -8,7 +8,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from inspecciones.models import Inspeccion
-from inspecciones.services.check_in_out import suggested_baseline
+from inspecciones.services.check_in_out import locked_baseline_problem, suggested_baseline
 from inspecciones.services.checklist import instanciar_checklist, plantilla_efectiva
 from propiedades.models import Propiedad
 
@@ -31,9 +31,11 @@ def _procesar_checkout(evento):
         evento.error = f"No existe ninguna propiedad con external_id '{external_id}'."
         return
     # Es una salida y se compara con la última completada, igual que si la crea el admin (ADR-008)
+    baseline = suggested_baseline(propiedad.pk)
+    if locked_baseline_problem(Inspeccion.Kind.CHECK_OUT, baseline, propiedad.pk):
+        baseline = None  # la acaban de borrar o reabrir: la salida se crea igual
     evento.inspeccion = Inspeccion.objects.create(
-        propiedad=propiedad, operario=None, kind=Inspeccion.Kind.CHECK_OUT,
-        baseline=suggested_baseline(propiedad.pk),
+        propiedad=propiedad, operario=None, kind=Inspeccion.Kind.CHECK_OUT, baseline=baseline,
     )
     # La plantilla de la propiedad (o la por defecto del cliente); sin ninguna, como hasta ahora.
     # Una plantilla guardada sin validar no hace perder el check-out: la inspección se crea

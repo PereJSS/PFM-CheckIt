@@ -200,7 +200,9 @@ def _estado_sellado(inspeccion):
     """(versión, fotos selladas, diferencias con la BD) del manifiesto congelado. Versión
     None: no hay manifiesto o no se puede interpretar, y entonces el acta no afirma nada
     sellado."""
+    from . import merkle
     from .manifiesto import diferencias_con_lo_sellado, leer_manifiesto
+    from .verificador_paquete import hojas_del_manifiesto
 
     if not inspeccion.manifiesto_raiz:
         return None, None, []
@@ -209,6 +211,9 @@ def _estado_sellado(inspeccion):
         logger.error('Acta de la inspección %s: el manifiesto guardado no se puede interpretar', inspeccion.pk)
         return None, None, []
     diferencias = diferencias_con_lo_sellado(inspeccion) if version >= 2 else []
+    if merkle.raiz(hojas_del_manifiesto(inspeccion.manifiesto)).hex() != inspeccion.manifiesto_raiz:
+        # El manifiesto cambió en la BD: lo que dice ya no es lo que se selló
+        diferencias.append('el manifiesto guardado no da su raíz')
     if diferencias:
         logger.error(
             'Acta de la inspección %s: la BD ya no coincide con lo sellado (%s)',
@@ -520,8 +525,8 @@ def _baseline_section(inspeccion, s):
             ))
             if reopened:
                 notes.append((
-                    'La inspección de referencia se reabrió después. Lo que se comparó es lo que tenía antes, que '
-                    'va en la carpeta manifiestos_anteriores de su paquete.', 'grey',
+                    'La inspección de referencia se reabrió después. La raíz sellada es la que tenía al completar '
+                    'esta: ese contenido va en la carpeta manifiestos_anteriores de su paquete.', 'grey',
                 ))
             # Uno que no se puede leer tampoco prueba de qué inspección es
             if (leer_manifiesto(manifest)[0] or 1) < 3:

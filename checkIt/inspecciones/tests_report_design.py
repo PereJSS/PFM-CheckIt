@@ -17,7 +17,7 @@ from core import images
 from propiedades.models import PlantillaChecklist, Propiedad
 
 from .models import Evidencia, Inspeccion, PuntoInspeccion
-from .services import pdf_generator
+from .services import merkle, pdf_generator
 from .services.checklist import instanciar_checklist
 from .services.manifiesto import congelar_manifiesto
 
@@ -246,7 +246,7 @@ class ReportSealScopeTest(_WithInspection, TestCase):
         self.assertIn('Descripción del operario: Sello TSA verificado', text)
 
     def test_sealed_v1_covers_only_the_photos(self):
-        self._seal(manifiesto={'hojas': [{'evidencia': 1, 'sha256': 'a' * 64}]}, manifiesto_raiz='ab' * 32)
+        self._seal(manifiesto={'hojas': [{'evidencia': 1, 'sha256': 'a' * 64}]}, manifiesto_raiz=merkle.raiz([b'\xaa' * 32]).hex())
         summary = self._summary()
         self.assertIn('solo las fotos', summary)
         self.assertNotIn('lo que declaró el operario', summary)

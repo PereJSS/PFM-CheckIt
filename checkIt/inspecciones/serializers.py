@@ -32,7 +32,9 @@ class BaselineField(serializers.PrimaryKeyRelatedField):
         request = self.context.get('request')
         if request is None:
             return Inspeccion.objects.none()
-        return Inspeccion.objects.filter(propiedad__owner_id=request.user.pk)
+        return Inspeccion.objects.filter(propiedad__owner_id=request.user.pk).only(
+            'pk', 'propiedad_id', 'estado',
+        )
 
 
 class InspeccionSerializer(serializers.ModelSerializer):
