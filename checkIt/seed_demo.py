@@ -2,11 +2,15 @@
 Script de datos de demostración para CheckIt.
 Uso: python3 manage.py shell < seed_demo.py
   o: python3 seed_demo.py  (desde el directorio checkIt con el entorno activado)
+
+La contraseña de las cuentas demo sale de DEMO_PASSWORD; sin ella se genera una al azar y se
+enseña al final. No escribirla aquí: el repositorio es público.
 """
 
 import os
 import io
 import hashlib
+import secrets
 import django
 import requests
 
@@ -20,6 +24,8 @@ from users.models import User
 from propiedades.models import Propiedad
 from inspecciones.models import Inspeccion, Evidencia
 
+PASSWORD = os.environ.get("DEMO_PASSWORD") or secrets.token_urlsafe(12)
+
 # ── Limpiar datos anteriores ────────────────────────────────────────────────
 Evidencia.objects.all().delete()
 Inspeccion.objects.all().delete()
@@ -30,7 +36,7 @@ print("Datos anteriores eliminados.")
 # ── Usuarios ────────────────────────────────────────────────────────────────
 admin = User.objects.create_user(
     username="admin_demo",
-    password="checkIt2026!",
+    password=PASSWORD,
     first_name="Administrador",
     last_name="CheckIt",
     email="admin@checkit.local",
@@ -38,7 +44,7 @@ admin = User.objects.create_user(
 )
 admin_partner = User.objects.create_user(
     username="admin_partner",
-    password="checkIt2026!",
+    password=PASSWORD,
     first_name="Paula",
     last_name="Serrano",
     email="partner@checkit.local",
@@ -46,7 +52,7 @@ admin_partner = User.objects.create_user(
 )
 op1 = User.objects.create_user(
     username="operario1",
-    password="checkIt2026!",
+    password=PASSWORD,
     first_name="Carlos",
     last_name="Martínez",
     email="carlos@checkit.local",
@@ -55,7 +61,7 @@ op1 = User.objects.create_user(
 )
 op2 = User.objects.create_user(
     username="operario2",
-    password="checkIt2026!",
+    password=PASSWORD,
     first_name="Lucía",
     last_name="Fernández",
     email="lucia@checkit.local",
@@ -182,7 +188,7 @@ for inspeccion, (bg, mancha, etiqueta, sala) in evidencias_spec:
 
 print()
 print("=== Credenciales de acceso ===")
-print("  Admin    → usuario: admin_demo  / contraseña: checkIt2026!")
-print("  Admin    → usuario: admin_partner / contraseña: checkIt2026!")
-print("  Operario → usuario: operario1   / contraseña: checkIt2026!")
-print("  Operario → usuario: operario2   / contraseña: checkIt2026!")
+print(f"  Admin    → usuario: admin_demo  / contraseña: {PASSWORD}")
+print(f"  Admin    → usuario: admin_partner / contraseña: {PASSWORD}")
+print(f"  Operario → usuario: operario1   / contraseña: {PASSWORD}")
+print(f"  Operario → usuario: operario2   / contraseña: {PASSWORD}")

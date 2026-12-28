@@ -281,6 +281,8 @@ Desde checkIt/ con entorno virtual activo:
 python manage.py shell < seed_demo.py
 ```
 
+La contraseña de las cuentas se toma de `DEMO_PASSWORD`; sin ella se genera una al azar y se enseña al final.
+
 El seed crea dos administradores con un operario cada uno, 6 propiedades y 6 inspecciones de ejemplo repartidas entre ambos administradores. Es solo para desarrollo local: no lo ejecutes en producción.
 
 ---
