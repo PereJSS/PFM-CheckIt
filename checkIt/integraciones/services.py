@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from inspecciones.models import Inspeccion
+from inspecciones.services.check_in_out import suggested_baseline
 from inspecciones.services.checklist import instanciar_checklist, plantilla_efectiva
 from propiedades.models import Propiedad
 
@@ -22,14 +23,18 @@ logger = logging.getLogger(__name__)
 
 
 def _procesar_checkout(evento):
-    # Reserva finalizada -> inspección pendiente (sin operario, el admin la asigna)
+    # Reserva finalizada -> inspección de salida pendiente (sin operario, el admin la asigna)
     external_id = (evento.payload.get('data') or {}).get('property_id')
     propiedad = Propiedad.objects.filter(owner=evento.owner, external_id__iexact=external_id).first()
     if propiedad is None:
         evento.estado = WebhookEvent.Estado.ERROR
         evento.error = f"No existe ninguna propiedad con external_id '{external_id}'."
         return
-    evento.inspeccion = Inspeccion.objects.create(propiedad=propiedad, operario=None)
+    # Es una salida y se compara con la última completada, igual que si la crea el admin (ADR-008)
+    evento.inspeccion = Inspeccion.objects.create(
+        propiedad=propiedad, operario=None, kind=Inspeccion.Kind.CHECK_OUT,
+        baseline=suggested_baseline(propiedad.pk),
+    )
     # La plantilla de la propiedad (o la por defecto del cliente); sin ninguna, como hasta ahora.
     # Una plantilla guardada sin validar no hace perder el check-out: la inspección se crea
     # sin checklist, se avisa en el evento y el admin la aplica tras corregirla
