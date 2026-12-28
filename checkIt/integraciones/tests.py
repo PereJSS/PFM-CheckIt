@@ -1164,7 +1164,7 @@ class TestigoRaizTest(BaseSalientesTest):
         self.inspeccion.refresh_from_db()
         manifiesto = EntregaWebhook.objects.get().payload['data']['manifiesto']
         self.assertEqual(manifiesto['raiz'], self.inspeccion.manifiesto_raiz)
-        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (2, 0, 0))
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (3, 0, 1))
         self.assertIsNone(manifiesto['tsa_timestamp'])
 
     def test_sellar_emite_manifiesto_sellado_una_vez(self, mock_encolar):
@@ -1258,8 +1258,8 @@ class TestigoRaizTest(BaseSalientesTest):
         self.assertIsNone(manifiesto['evidencias'])
         self.assertTrue(manifiesto['raiz'])
 
-    def test_v2_distingue_evidencias_de_hojas(self, mock_encolar):
-        # ADR-005: con checklist, el manifiesto tiene una hoja más que evidencias
+    def test_distingue_evidencias_de_hojas(self, mock_encolar):
+        # ADR-005: el tipo de inspección y el checklist son hojas, pero no evidencias
         from inspecciones.models import Evidencia, PuntoInspeccion
         from inspecciones.services.checklist import instanciar_checklist
         from propiedades.models import PlantillaChecklist
@@ -1272,7 +1272,7 @@ class TestigoRaizTest(BaseSalientesTest):
             Evidencia.objects.create(inspeccion=self.inspeccion, foto='evidencias/x.jpg', hash_sha256=f'{n:064x}')
         self._completar()
         manifiesto = EntregaWebhook.objects.get(evento='inspeccion.completada').payload['data']['manifiesto']
-        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (2, 2, 3))
+        self.assertEqual((manifiesto['version'], manifiesto['evidencias'], manifiesto['hojas']), (3, 2, 4))
         # El PMS no recibe los metadatos sellados ni las sales: solo estas claves
         self.assertEqual(set(manifiesto), {
             'raiz', 'version', 'hojas', 'evidencias', 'tsa_token', 'tsa_timestamp', 'tsa_url',

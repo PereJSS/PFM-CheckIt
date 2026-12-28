@@ -68,11 +68,15 @@ def _foto(n):
     return SimpleUploadedFile(f'foto{n}.jpg', buf.getvalue(), content_type='image/jpeg')
 
 
+GENERATED_V2 = 'generated v2'
+
+
 class _ConExpediente:
     """Inspección completada con `n` fotos selladas, manifiesto sellado y PDF de esa raíz."""
 
-    # El completado genera v2 (ADR-005). Con 1 se rehace como un v1 antiguo y con 2 como un v2
-    # con datos sintéticos, antes de sellarlo; con None se sella tal como se generó
+    # El completado genera v3 (ADR-008). Antes de sellarlo, con 1 se rehace como un v1 antiguo,
+    # con 2 como un v2 con datos sintéticos y con GENERATED_V2 como el v2 que se generaba con los
+    # datos reales; con None se sella tal como se generó
     version_manifiesto = 1
     # Solo en v2: si el manifiesto lleva la hoja del checklist
     con_checklist = True
@@ -94,12 +98,20 @@ class _ConExpediente:
         manifiesto = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
         hojas = [
             hoja_foto(h['evidencia'], h['sha256'], sal=f'{i:032x}', estancia=f'Estancia {i}')
-            for i, h in enumerate(manifiesto['hojas'])
+            for i, h in enumerate(h for h in manifiesto['hojas'] if h['tipo'] == 'foto')
         ] + ([hoja_checklist()] if self.con_checklist else [])
         manifiesto = {**manifiesto, 'version': 2, 'hojas': hojas}
         manifiesto['raiz'] = merkle.raiz(hojas_del_manifiesto(manifiesto)).hex()
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
             manifiesto=manifiesto, manifiesto_raiz=manifiesto['raiz'],
+        )
+
+    def _to_generated_v2(self):
+        manifest = Inspeccion.objects.values_list('manifiesto', flat=True).get(pk=self.inspeccion.pk)
+        manifest.update(version=2, hojas=[h for h in manifest['hojas'] if h['tipo'] != 'inspeccion'])
+        manifest['raiz'] = merkle.raiz(hojas_del_manifiesto(manifest)).hex()
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
+            manifiesto=manifest, manifiesto_raiz=manifest['raiz'],
         )
 
     def _crear_expediente(self, n=2):
@@ -116,6 +128,8 @@ class _ConExpediente:
             self._pasar_a_v1()
         elif self.version_manifiesto == 2:
             self._pasar_a_v2()
+        elif self.version_manifiesto == GENERATED_V2:
+            self._to_generated_v2()
         raiz = Inspeccion.objects.values_list('manifiesto_raiz', flat=True).get(pk=self.inspeccion.pk)
         Inspeccion.objects.filter(pk=self.inspeccion.pk).update(
             manifiesto_tsa_token=_sellar(raiz), manifiesto_tsa_timestamp=timezone.now(),
@@ -595,10 +609,10 @@ class PaqueteV2ContenidoTest(_ConExpediente, TestCase):
 
 
 class PaqueteGeneradoV2Test(_ConPaqueteExtraido, TestCase):
-    """De punta a punta: el manifiesto que congela el completado (v2, con un checklist real)
-    viaja en el paquete y verificar.py lo da por bueno sin ningún retoque."""
+    """De punta a punta: un manifiesto como los que se generaban en v2, con un checklist real,
+    viaja en el paquete y verificar.py lo da por bueno. El v3 está en tests_seal_v3.py."""
 
-    version_manifiesto = None
+    version_manifiesto = GENERATED_V2
 
     def _antes_de_congelar(self):
         from propiedades.models import PlantillaChecklist
@@ -637,6 +651,17 @@ class PaqueteGeneradoV2Test(_ConPaqueteExtraido, TestCase):
         self.assertTrue(expediente['checklist']['sellado'])
         self.assertEqual(checklist, checklist_canonico(self.inspeccion))
 
+    def test_differences_with_a_sealed_v2(self):
+        from .services.manifiesto import diferencias_con_lo_sellado
+        # El tipo no va en un v2: cambiarlo no es una diferencia con lo sellado
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(kind='CHECK_IN')
+        self.inspeccion.refresh_from_db()
+        self.assertEqual(diferencias_con_lo_sellado(self.inspeccion), [])
+        Evidencia.objects.filter(pk=self.fotos[0].pk).update(estancia='Baño')
+        self.assertEqual(
+            diferencias_con_lo_sellado(self.inspeccion), [f'estancia de la evidencia {self.fotos[0].pk}'],
+        )
+
     def test_leeme_explica_lo_sellado_en_v2(self):
         with open(self._ruta('LEEME.txt'), encoding='utf-8') as f:
             leeme = f.read()
@@ -665,10 +690,10 @@ class PaqueteGeneradoV2Test(_ConPaqueteExtraido, TestCase):
 
 
 class PaqueteReabiertoV2Test(_ConPaqueteExtraido, TestCase):
-    """Completar, reabrir y volver a completar con v2: el manifiesto archivado (sellado) y
-    el vigente viajan en el paquete y verificar.py da OK."""
+    """Una inspección sellada con v2 que se reabre y se vuelve a completar, ya con v3: el
+    archivado y el vigente viajan en el paquete y verificar.py da OK."""
 
-    version_manifiesto = None
+    version_manifiesto = GENERATED_V2
 
     def setUp(self):
         self._crear_expediente(self.fotos_por_crear)
@@ -691,6 +716,7 @@ class PaqueteReabiertoV2Test(_ConPaqueteExtraido, TestCase):
         archivado = self.inspeccion.manifiestos_anteriores[-1]
         self.assertEqual(archivado['raiz'], self.primera)
         self.assertEqual(archivado['manifiesto']['version'], 2)
+        self.assertEqual(self.inspeccion.manifiesto['version'], 3)
         # Sales nuevas: mismas fotos, otra raíz
         self.assertNotEqual(self.inspeccion.manifiesto_raiz, self.primera)
 

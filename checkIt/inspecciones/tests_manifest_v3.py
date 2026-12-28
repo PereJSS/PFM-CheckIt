@@ -1,7 +1,8 @@
 """
 Lectores del manifiesto v3 (ADR-008): como el v2, más una hoja que sella el tipo de la
-inspección y la raíz de la inspección con la que se compara. Todavía no se genera ninguno:
-aquí se comprueba que todo lo que lee manifiestos lo entiende y que v1 y v2 no cambian.
+inspección y la raíz de la inspección con la que se compara. Aquí
+se comprueba que todo lo que lee manifiestos lo entiende y que v1 y v2 no cambian; lo que se
+sella al completar está en tests_seal_v3.py.
 """
 import hashlib
 import json
@@ -158,9 +159,8 @@ class ManifestV3Test(SimpleTestCase):
         with self.assertRaises(ValueError):
             hojas_del_manifiesto(manifest_v3([hoja_foto(), hoja_foto(sha256=FOTO_2), inspection_leaf()]))
 
-    def test_se_sigue_generando_v2(self):
-        # Primero los lectores: el navegador en producción tiene que entender el v3 antes
-        self.assertEqual(VERSION_MANIFIESTO, 2)
+    def test_se_genera_v3(self):
+        self.assertEqual(VERSION_MANIFIESTO, 3)
 
 
 class PublicVerifierV3Test(_Base):
@@ -212,7 +212,9 @@ class _WithV3(tests_paquete._ConExpediente):
         photos = [leaf for leaf in manifest['hojas'] if leaf['tipo'] == 'foto']
         baseline = {'inspeccion': self.baseline_id, 'raiz': self.baseline_root} if self.kind == 'CHECK_OUT' else None
         leaf = inspection_leaf(pk, self.prop.pk, self.kind, baseline)
-        manifest.update(version=3, hojas=[*photos, leaf, *manifest['hojas'][len(photos):]])
+        manifest.update(version=3, hojas=[
+            *photos, leaf, *(leaf for leaf in manifest['hojas'] if leaf['tipo'] == 'checklist'),
+        ])
         manifest['raiz'] = merkle.raiz(hojas_del_manifiesto(manifest)).hex()
         Inspeccion.objects.filter(pk=pk).update(manifiesto=manifest, manifiesto_raiz=manifest['raiz'])
 
@@ -220,7 +222,9 @@ class _WithV3(tests_paquete._ConExpediente):
 class _RealV3(_WithV3):
     """Lo sellado son los datos de la BD, con un checklist real: nada difiere de entrada."""
 
-    _antes_de_congelar = tests_paquete.PaqueteGeneradoV2Test._antes_de_congelar
+    def _antes_de_congelar(self):
+        tests_paquete.PaqueteGeneradoV2Test._antes_de_congelar(self)
+        Inspeccion.objects.filter(pk=self.inspeccion.pk).update(kind=self.kind, baseline_id=self.baseline_id)
 
     def _pasar_a_v2(self):
         self._to_v3()
