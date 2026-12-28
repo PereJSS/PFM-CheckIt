@@ -386,10 +386,10 @@ class ReportLayoutTest(_WithInspection, TestCase):
         story = self._story()
         self.assertIn('copias reducidas', _text(story))
         photo, = [f for f in _walk(story) if isinstance(f, pdf_generator.ReportPhoto)]
-        content = photo.jpeg
+        content = photo.stored.read()
         self.assertNotIn(b'dato-privado', content)
         with PILImage.open(io.BytesIO(content)) as image:
-            self.assertLessEqual(max(image.size), images.MAX_PHOTO_SIDE)
+            self.assertEqual(max(image.size), pdf_generator.PHOTO_PIXELS)
 
     def test_a_photo_made_to_waste_cpu_is_not_decoded(self):
         from core.tests_images import jpeg_with_repeated_scans

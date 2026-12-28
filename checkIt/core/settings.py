@@ -171,6 +171,8 @@ STORAGES = {
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 }
 if AWS_STORAGE_BUCKET_NAME:
+    from boto3.s3.transfer import TransferConfig
+
     STORAGES['default'] = {
         'BACKEND': 'storages.backends.s3.S3Storage',
         'OPTIONS': {
@@ -186,6 +188,10 @@ if AWS_STORAGE_BUCKET_NAME:
             'querystring_expire': config('AWS_QUERYSTRING_EXPIRE', default=3600, cast=int),
             # Nunca sobrescribir una evidencia: si el nombre existe, se añade un sufijo
             'file_overwrite': False,
+            # Por defecto, cada archivo leído se queda entero en memoria y cada subida tiene varios
+            # trozos a la vez: con un acta de 86 MB, unos 100 MB más en una instancia de 512
+            'max_memory_size': 5 * 1024 * 1024,
+            'transfer_config': TransferConfig(use_threads=False),
         },
     }
 # Los tests no escriben en media/ ni necesitan red
