@@ -300,5 +300,10 @@ describe("Admin: tablas en pantallas estrechas y errores", () => {
     responder({ "/inspecciones/": conEstado(500) });
     render(<Admin />);
     expect((await screen.findByRole("alert")).textContent).toBe("No se pudieron cargar las inspecciones.");
+
+    // El aviso se quita cuando una recarga va bien
+    responder({});
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

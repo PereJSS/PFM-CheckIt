@@ -5,22 +5,33 @@ import { useErroresFormulario } from "../hooks/useErroresFormulario";
 import { CHECK_IN, CHECK_OUT, baselineCandidates, kindLabel } from "../utils/inspectionKind";
 import { CampoFormulario, ErrorGeneral } from "./CampoFormulario";
 
-const FIELDS = ["propiedad", "operario", "kind", "baseline"];
-
 const describeInspection = (i) =>
   [`#${i.id}`, new Date(i.fecha_creacion).toLocaleDateString("es-ES"), kindLabel(i.kind)].filter(Boolean).join(" · ");
 
 // Alta de una inspección o, con `inspection`, edición de una abierta: operario, tipo y referencia.
-// `inspections` es null mientras no haya cargado el listado. Al cambiar de inspección, montar otro (key)
-export default function AssignInspectionForm({ inspection = null, inspections, propiedades, operarios, onSaved, onRejected }) {
+// `inspections` es null mientras no haya cargado el listado. Al cambiar de inspección, montar otro (key).
+// - onSaved(respuesta, abierto): `abierto` es false si el formulario ya no estaba al llegar la respuesta;
+//   `respuesta` es null si no había nada que guardar.
+// - onRejected(motivo): `motivo`, solo si el formulario ya no está para enseñarlo.
+export default function AssignInspectionForm({
+  inspection = null,
+  inspections,
+  propiedades,
+  operarios,
+  onSaved,
+  onRejected,
+  onCancel,
+}) {
   const [form, setForm] = useState({
     propiedad: inspection?.propiedad ?? "",
     operario: inspection?.operario ?? "",
     kind: inspection?.kind ?? "",
   });
-  // La referencia elegida a mano (o la que ya tenía): id, o "" para ninguna. Con null, la propuesta
-  const initialBaseline = inspection?.kind === CHECK_OUT ? (inspection.baseline ?? "") : null;
-  const [chosenBaseline, setChosenBaseline] = useState(initialBaseline);
+  // Referencia: id, o "" para ninguna; `proposed` si la ha puesto el panel. Queda fija al enseñarla:
+  // el listado se recarga solo y no puede cambiarla justo antes de guardar. null: aún sin calcular
+  const initialBaseline =
+    inspection?.kind === CHECK_OUT ? { id: inspection.baseline ?? "", proposed: false } : null;
+  const [choice, setChoice] = useState(initialBaseline);
   const [saving, setSaving] = useState(false);
   const { errores, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
 
@@ -30,9 +41,22 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
     if (inspection) title.current?.focus();
   }, [inspection]);
 
+  // La respuesta puede llegar con el formulario ya cerrado, o abierto para otra inspección
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const isCheckOut = form.kind === CHECK_OUT;
   const candidates = baselineCandidates(inspections ?? [], form.propiedad, inspection?.id);
-  const baseline = chosenBaseline ?? candidates[0]?.id ?? "";
+  const propose = (propiedad) =>
+    inspections
+      ? { id: baselineCandidates(inspections, propiedad, inspection?.id)[0]?.id ?? "", proposed: true }
+      : null;
+  const { id: baseline, proposed } = choice ?? { id: candidates[0]?.id ?? "", proposed: true };
   // La elegida puede dejar de valer con el formulario abierto (reabierta o borrada): sigue a la
   // vista, para no cambiarla por otra sin que se note. Si se envía, el servidor dice por qué no
   const missingBaseline = baseline !== "" && !candidates.some((i) => i.id === baseline);
@@ -49,16 +73,18 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
       quitarError(name);
       if (name === "kind" || name === "propiedad") {
         // Con otra propiedad u otro tipo, la referencia elegida ya no vale
-        setChosenBaseline(value === inspection?.[name] ? initialBaseline : null);
+        const backToInitial = name === "kind" && initialBaseline && value === inspection.kind;
+        setChoice(backToInitial ? initialBaseline : propose(name === "propiedad" ? value : form.propiedad));
         quitarError("baseline");
       }
     },
   });
 
+  const needsOperario = !inspection || Boolean(inspection.operario);
   const validate = () => ({
     ...(form.propiedad === "" && { propiedad: "Selecciona una propiedad." }),
     // Las que crea el PMS nacen sin operario: se puede corregir su tipo sin asignarla aún
-    ...(form.operario === "" && (!inspection || inspection.operario) && { operario: "Selecciona un operario." }),
+    ...(form.operario === "" && needsOperario && { operario: "Selecciona un operario." }),
   });
 
   const buildPayload = () => {
@@ -67,8 +93,12 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
     if (!isCheckOut) values.baseline = null;
     else if (inspections) values.baseline = baseline || null;
     if (!inspection) return { ...values, estado: "PENDIENTE" };
-    // Al editar, solo lo que cambia: no pisa lo que otro haya cambiado entretanto
-    return Object.fromEntries(Object.entries(values).filter(([name, value]) => value !== (inspection[name] ?? null)));
+    // Al editar, solo lo que cambia: no pisa lo que otro haya cambiado entretanto. El tipo y la
+    // referencia van juntos: una entrada con la referencia que otro acaba de poner se rechazaría
+    const changed = (name) => values[name] !== (inspection[name] ?? null);
+    return Object.fromEntries(
+      Object.entries(values).filter(([name]) => changed(name) || (name === "baseline" && changed("kind"))),
+    );
   };
 
   const handleSubmit = async (e) => {
@@ -78,26 +108,30 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
     if (Object.keys(problems).length) return mostrarErrores(problems);
     limpiarErrores();
     const payload = buildPayload();
-    if (Object.keys(payload).length === 0) return onSaved();
+    if (Object.keys(payload).length === 0) return onSaved(null, true);
     setSaving(true);
+    let res;
     try {
-      if (inspection) await api.patch(`/inspecciones/${inspection.id}/`, payload);
-      else await api.post("/inspecciones/", payload);
+      res = inspection
+        ? await api.patch(`/inspecciones/${inspection.id}/`, payload)
+        : await api.post("/inspecciones/", payload);
     } catch (err) {
+      if (!mounted.current) return onRejected(erroresDelServidor(err, []).general);
       setSaving(false);
-      mostrarErrores(erroresDelServidor(err, FIELDS));
+      // Solo los campos a la vista: el motivo de uno oculto sale en el aviso general
+      const visible = ["operario", "kind", !inspection && "propiedad", isCheckOut && "baseline"].filter(Boolean);
+      mostrarErrores(erroresDelServidor(err, visible));
       // Puede que la hayan completado o reabierto entretanto: que la tabla lo enseñe
-      onRejected();
-      return;
+      return onRejected();
     }
-    onSaved();
+    onSaved(res.data, mounted.current);
   };
 
   let baselineHelp = null;
   if (!inspections) baselineHelp = "Se elegirá la última inspección completada de la propiedad.";
   else if (form.propiedad === "") baselineHelp = "Selecciona antes la propiedad.";
   else if (candidates.length === 0) baselineHelp = "La propiedad no tiene inspecciones anteriores completadas.";
-  else if (chosenBaseline === null) baselineHelp = "Propuesta: la última inspección completada de la propiedad.";
+  else if (proposed) baselineHelp = "Propuesta: la última inspección completada de la propiedad.";
 
   return (
     <form
@@ -106,7 +140,7 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
       onSubmit={handleSubmit}
       className="mb-8 bg-white border border-slate-200 rounded-xl p-4 sm:p-6 shadow-sm"
     >
-      <h2 ref={title} tabIndex={-1} className="text-base font-semibold text-slate-800 mb-4 [overflow-wrap:anywhere] focus:outline-hidden">
+      <h2 id="inspeccion-form-titulo" ref={title} tabIndex={-1} className="text-base font-semibold text-slate-800 mb-4 [overflow-wrap:anywhere] focus:outline-hidden">
         {inspection ? `Editar la inspección #${inspection.id} · ${inspection.propiedad_nombre}` : "Asignar nueva inspección"}
       </h2>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -120,7 +154,7 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
             ))}
           </CampoFormulario>
         )}
-        <CampoFormulario como="select" etiqueta="Operario" obligatorio={!inspection} {...field("operario")}>
+        <CampoFormulario como="select" etiqueta="Operario" obligatorio={needsOperario} {...field("operario")}>
           <option value="">{inspection && !inspection.operario ? "Sin asignar" : "Selecciona un operario…"}</option>
           {missingOperario && (
             <option value={form.operario}>{inspection?.operario_nombre || `Operario ${form.operario}`}</option>
@@ -146,7 +180,7 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
             error={errores.baseline}
             disabled={!inspections}
             onChange={(e) => {
-              setChosenBaseline(e.target.value === "" ? "" : Number(e.target.value));
+              setChoice({ id: e.target.value === "" ? "" : Number(e.target.value), proposed: false });
               quitarError("baseline");
             }}
           >
@@ -161,11 +195,19 @@ export default function AssignInspectionForm({ inspection = null, inspections, p
         )}
       </div>
       <ErrorGeneral>{errores.general}</ErrorGeneral>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex flex-wrap justify-end gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-11 px-4 py-2 rounded-lg text-sm font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 transition"
+        >
+          Cancelar
+        </button>
         <button
           type="submit"
-          disabled={saving}
-          className="min-h-11 px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 disabled:opacity-50 transition"
+          // Sin `disabled`: el botón tiene el foco y se perdería. handleSubmit ignora el segundo envío
+          aria-disabled={saving || undefined}
+          className="min-h-11 px-5 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 aria-disabled:opacity-50 transition"
         >
           {saving ? "Guardando…" : inspection ? "Guardar cambios" : "Crear inspección"}
         </button>

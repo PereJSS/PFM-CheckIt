@@ -107,6 +107,8 @@ const OP_EMPTY = {
   password: "",
 };
 
+const LOAD_ERROR = "No se pudieron cargar las inspecciones.";
+
 // Módulos del panel: la pestaña de navegación y el título de la página
 const PESTANAS = [
   { id: "inspecciones", label: "Inspecciones" },
@@ -145,10 +147,13 @@ export default function AdminPage() {
 
   // ── Inspecciones ──────────────────────────────────────────────────────────
   const [inspections, setInspections] = useState([]);
+  const [error, setError] = useState(null);
   const [inspectionsLoaded, setInspectionsLoaded] = useState(false);
   const showInspections = useCallback((res) => {
     setInspections(res.data);
     setInspectionsLoaded(true);
+    // Solo el aviso de la carga: los de otras acciones siguen a la vista
+    setError((current) => (current === LOAD_ERROR ? null : current));
   }, []);
   const [propiedades, setPropiedades] = useState([]);
   const [operarios, setOperarios] = useState([]);
@@ -169,7 +174,6 @@ export default function AdminPage() {
         }),
     [],
   );
-  const [error, setError] = useState(null);
   // Avisos de Propiedades y Operarios, aparte del de inspecciones (que decide su estado vacío)
   const [avisoProp, setAvisoProp] = useState(null);
   const [avisoOp, setAvisoOp] = useState(null);
@@ -184,6 +188,8 @@ export default function AdminPage() {
   // Formulario abierto: null, "new" o la inspección que se edita
   const [formTarget, setFormTarget] = useState(null);
   const newInspectionButton = useRef(null);
+  // Confirmación de lo guardado; se vacía al abrir otro formulario
+  const [savedNotice, setSavedNotice] = useState("");
 
   // ── Propiedades ───────────────────────────────────────────────────────────
   const [showPropForm, setShowPropForm] = useState(false);
@@ -242,7 +248,7 @@ export default function AdminPage() {
     api
       .get("/inspecciones/")
       .then(showInspections)
-      .catch(() => setError("No se pudieron cargar las inspecciones."));
+      .catch(() => setError(LOAD_ERROR));
     cargarPropiedades();
     cargarOperarios();
     cargarPlantillas();
@@ -252,7 +258,7 @@ export default function AdminPage() {
     api
       .get("/inspecciones/")
       .then(showInspections)
-      .catch(() => setError("No se pudieron cargar las inspecciones."));
+      .catch(() => setError(LOAD_ERROR));
 
   // Copia la plantilla de su propiedad (o la por defecto) a una inspección abierta sin checklist
   const handleAplicarChecklist = async (id) => {
@@ -392,6 +398,39 @@ export default function AdminPage() {
 
   // Cierre de sesión: anula el refresh en el servidor, limpia tokens y va a /login.
   const handleLogout = salir;
+
+  // Abre el alta ("new") o la edición. Si ya está abierto, conserva lo escrito y su copia de partida
+  // (con otra más nueva, guardar desharía lo que otro haya cambiado): solo lleva el foco
+  const openInspectionForm = (target) => {
+    setSavedNotice("");
+    if (formTarget && formTarget.id === target.id) {
+      document.getElementById("inspeccion-form-titulo")?.focus();
+      return;
+    }
+    setError(null);
+    setFormTarget(target);
+  };
+
+  const handleInspectionSaved = (saved, stillOpen) => {
+    if (stillOpen) closeInspectionForm();
+    if (!saved) return setSavedNotice("No había cambios que guardar.");
+    if (formTarget === "new") {
+      setSavedNotice("Inspección creada.");
+    } else {
+      setSavedNotice(`Inspección #${formTarget.id} guardada.`);
+      // Sin esperar a la recarga: reabrirla antes partiría de los datos viejos
+      setInspections((list) => list.map((i) => (i.id === formTarget.id ? { ...i, ...saved } : i)));
+    }
+    cargarInspecciones();
+  };
+
+  const handleInspectionRejected = (reason) => {
+    if (reason) {
+      const what = formTarget === "new" ? "No se creó la inspección" : `No se guardaron los cambios de la inspección #${formTarget.id}`;
+      setError(`${what}: ${reason}`);
+    }
+    cargarInspecciones();
+  };
 
   // El formulario desaparece: el foco vuelve al botón que lo abrió, no al <body>
   const closeInspectionForm = () => {
@@ -609,27 +648,38 @@ export default function AdminPage() {
               </div>
               <button
                 ref={newInspectionButton}
-                onClick={() => (formTarget ? closeInspectionForm() : setFormTarget("new"))}
+                onClick={() => openInspectionForm("new")}
                 className="inline-flex items-center gap-2 min-h-11 px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition"
               >
-                {formTarget ? "Cancelar" : "+ Nueva inspección"}
+                + Nueva inspección
               </button>
             </div>
 
-            {formTarget && (
-              <AssignInspectionForm
-                key={formTarget.id ?? "new"}
-                inspection={formTarget === "new" ? null : formTarget}
-                inspections={inspectionsLoaded ? inspections : null}
-                propiedades={propiedades}
-                operarios={operarios}
-                onSaved={() => {
-                  closeInspectionForm();
-                  cargarInspecciones();
-                }}
-                onRejected={cargarInspecciones}
-              />
-            )}
+          </>
+        )}
+
+        {/* Oculto en otra pestaña, no desmontado: conserva lo escrito */}
+        {formTarget && (
+          <div hidden={tab !== "inspecciones"}>
+            <AssignInspectionForm
+              key={formTarget.id ?? "new"}
+              inspection={formTarget === "new" ? null : formTarget}
+              inspections={inspectionsLoaded ? inspections : null}
+              propiedades={propiedades}
+              operarios={operarios}
+              onSaved={handleInspectionSaved}
+              onRejected={handleInspectionRejected}
+              onCancel={closeInspectionForm}
+            />
+          </div>
+        )}
+
+        {tab === "inspecciones" && (
+          <>
+            {/* Siempre montado: el lector de pantalla anuncia el texto cuando aparece */}
+            <p role="status" className="text-sm font-medium text-emerald-800 not-empty:mb-6">
+              {savedNotice}
+            </p>
 
             {error && (
               <div role="alert" className="mb-6 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
@@ -752,7 +802,7 @@ export default function AdminPage() {
                                 type="button"
                                 id={`editar-inspeccion-${insp.id}`}
                                 aria-label={`Editar la inspección ${insp.id}`}
-                                onClick={() => setFormTarget(insp)}
+                                onClick={() => openInspectionForm(insp)}
                                 className="min-h-8 px-2 rounded text-xs font-semibold text-brand-700 hover:bg-brand-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-600"
                               >
                                 Editar

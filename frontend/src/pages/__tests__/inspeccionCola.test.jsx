@@ -378,6 +378,6 @@ describe("InspectionPage: cabecera de la inspección abierta", () => {
       data: [{ id: 5, estado: "EN_PROGRESO", propiedad_nombre: "Piso Centro", kind: "CHECK_OUT" }],
     });
     await abrirInspeccion();
-    expect(screen.getByRole("heading", { level: 1, name: "Piso Centro #5 Salida" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: /^Piso Centro #5 Tipo: ?Salida$/ })).toBeTruthy();
   });
 });

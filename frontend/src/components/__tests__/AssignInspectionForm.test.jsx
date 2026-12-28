@@ -102,6 +102,24 @@ describe("AssignInspectionForm: alta", () => {
     expect(api.post.mock.calls[0][1]).not.toHaveProperty("baseline");
   });
 
+  it("un doble clic crea una sola inspección", async () => {
+    api.post.mockReturnValue(new Promise(() => {}));
+    const { user } = setup();
+    await fill(user, "");
+    const boton = screen.getByRole("button", { name: "Crear inspección" });
+    await user.dblClick(boton);
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(boton.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(boton); // no pierde el foco mientras guarda
+  });
+
+  it("la propuesta no cambia sola si se completa otra con el formulario abierto", async () => {
+    const { user, update } = setup();
+    await fill(user, "CHECK_OUT");
+    update({ inspections: [...LIST, { ...DONE, id: 20 }] });
+    expect(select("Comparar con").value).toBe("9");
+  });
+
   it("si la elegida deja de valer, no la cambia por otra sin decirlo", async () => {
     const { user, update } = setup();
     await fill(user, "CHECK_OUT");
@@ -122,7 +140,8 @@ describe("AssignInspectionForm: alta", () => {
     expect(document.activeElement).toBe(campo);
     expect(onRejected).toHaveBeenCalledOnce();
     expect(onSaved).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Crear inspección" }).disabled).toBe(false);
+    await save(user); // se puede reintentar
+    expect(api.post).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -143,6 +162,36 @@ describe("AssignInspectionForm: edición", () => {
     await user.selectOptions(select("Tipo"), "CHECK_IN");
     await save(user);
     expect(api.patch).toHaveBeenCalledWith("/inspecciones/12/", { kind: "CHECK_IN", baseline: null });
+  });
+
+  it("al cambiar de tipo manda siempre la referencia: otro pudo ponerla entretanto", async () => {
+    const { user } = setup({ inspection: { ...FROM_PMS, kind: null, baseline: null } });
+    await user.selectOptions(select("Tipo"), "CHECK_IN");
+    await save(user);
+    expect(api.patch).toHaveBeenCalledWith("/inspecciones/12/", { kind: "CHECK_IN", baseline: null });
+  });
+
+  it("al pasarla a salida manda la referencia propuesta", async () => {
+    const { user } = setup({ inspection: { ...FROM_PMS, kind: null, baseline: null } });
+    await user.selectOptions(select("Tipo"), "CHECK_OUT");
+    await save(user);
+    expect(api.patch).toHaveBeenCalledWith("/inspecciones/12/", { kind: "CHECK_OUT", baseline: 9 });
+  });
+
+  it("un rechazo de un campo que no se ve sale en el aviso general", async () => {
+    api.patch.mockRejectedValue(rejection(400, { baseline: ["Quita la referencia."] }));
+    const { user } = setup({ inspection: { ...FROM_PMS, kind: "CHECK_IN", baseline: null } });
+    await user.selectOptions(select("Operario"), "5");
+    await save(user);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Quita la referencia/);
+  });
+
+  it("el operario se marca como obligatorio solo si ya tenía uno", () => {
+    setup({ inspection: { ...FROM_PMS, operario: 5 } });
+    expect(select("Operario").getAttribute("aria-required")).toBe("true");
+    cleanup();
+    setup({ inspection: FROM_PMS });
+    expect(select("Operario").hasAttribute("aria-required")).toBe(false);
   });
 
   it("volver al tipo que tenía recupera su referencia, no la propuesta", async () => {
