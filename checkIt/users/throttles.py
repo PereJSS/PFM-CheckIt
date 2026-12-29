@@ -15,6 +15,9 @@ class _CountsOneByOne:
     vez leían el mismo valor y pasaban todos. Vale porque la web es un solo proceso (start.sh)."""
 
     def allow_request(self, request, view):
+        # Leer el usuario espera a que llegue el cuerpo: con el candado cogido, una petición a
+        # medias dejaba a todos sin poder entrar. Aquí ya queda leído
+        self.get_cache_key(request, view)
         with _count_lock:
             return super().allow_request(request, view)
 

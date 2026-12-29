@@ -190,7 +190,7 @@ if AWS_STORAGE_BUCKET_NAME:
             'region_name': config('AWS_S3_REGION_NAME', default='auto'),
             # Por defecto espera 60 s y prueba 5 veces: minutos con la petición retenida
             'client_config': Config(
-                signature_version='s3v4', connect_timeout=5, read_timeout=20,
+                signature_version='s3v4', connect_timeout=5, read_timeout=10,
                 retries={'total_max_attempts': 2, 'mode': 'standard'},
             ),
             # Bucket privado: las URL de las fotos van firmadas y caducan
@@ -202,8 +202,9 @@ if AWS_STORAGE_BUCKET_NAME:
             # Por defecto, cada archivo leído se queda entero en memoria y cada subida tiene varios
             # trozos a la vez: con un acta de 86 MB, unos 100 MB más en una instancia de 512
             'max_memory_size': 5 * 1024 * 1024,
-            # Sin repetir la descarga: ya se reintenta cada petición, y eran 5 veces más de espera
-            'transfer_config': TransferConfig(use_threads=False, num_download_attempts=1),
+            # Dos intentos por descarga: los de cada petición no cubren un corte a mitad del archivo.
+            # Por defecto son 5, y multiplican la espera si el bucket no responde
+            'transfer_config': TransferConfig(use_threads=False, num_download_attempts=2),
         },
     }
 # Los tests no escriben en media/ ni necesitan red
