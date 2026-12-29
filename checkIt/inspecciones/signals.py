@@ -12,6 +12,7 @@ transacción, para que el outbox de webhooks se confirme con el cambio.
 """
 import logging
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import Signal, receiver
@@ -31,7 +32,8 @@ manifiesto_reabierto = Signal()
 def anunciar(senal, inspeccion_id, **datos):
     """Envía la señal dentro de la transacción del cambio (PDF listo, sello), para que
     lo que registren los receptores (el outbox de webhooks) se confirme con él. Sin
-    propagar errores: un fallo al avisar no debe deshacer el cambio ni reintentarlo."""
+    propagar errores: un fallo al avisar no debe deshacer el cambio ni reintentarlo. Salvo el
+    corte por tiempo de la tarea: sin deshacerlo todo, el cambio quedaría sin su aviso."""
     try:
         # Savepoint: un receptor que rompa la transacción no arrastra el cambio
         with transaction.atomic():
@@ -40,9 +42,13 @@ def anunciar(senal, inspeccion_id, **datos):
                 logger.info('Inspección %s borrada antes de anunciar su cambio: no se avisa', inspeccion_id)
                 return
             for receptor, resultado in senal.send_robust(sender=Inspeccion, inspeccion=inspeccion, **datos):
+                if isinstance(resultado, SoftTimeLimitExceeded):
+                    raise resultado  # send_robust lo devuelve en vez de lanzarlo
                 if isinstance(resultado, Exception):
                     logger.error('El receptor %r falló con la inspección %s', receptor, inspeccion_id,
                                  exc_info=resultado)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         logger.exception('No se pudo anunciar el cambio de la inspección %s', inspeccion_id)
 
