@@ -136,6 +136,8 @@ Frontend disponible en:
 
 Tests (Vitest + Testing Library): `npm test`. Los vectores de `src/utils/__tests__/vectores_verificacion.json` salen del `merkle.py` real y `VectoresDelFrontendTest` los revalida en el backend.
 
+Recorrido completo en un navegador (Playwright): `npm run test:e2e`. Crea una inspección, la hace un operario con el móvil, descarga el acta firmada y verifica la foto en `/verificar`. Arranca solo la app compilada, con la CSP de producción, y un Django con base de datos, fotos, certificados y sello de tiempo temporales: no usa `db.sqlite3` ni sale a la red. La primera vez hace falta el navegador: `npx playwright install chromium-headless-shell`. Usa el Python de `.venv`, u otro con `E2E_PYTHON`. Aún no está en el CI.
+
 Vite proxifica automáticamente /api hacia http://localhost:8000 en desarrollo.
 
 Nota: el script run_gunicorn.sh espera el entorno virtual en .env. Si prefieres .venv, ajusta ese script o crea el entorno con nombre .env.

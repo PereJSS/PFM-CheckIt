@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 
 export default defineConfig([
   // Ignora artefactos de build generados por Vite.
-  globalIgnores(["dist"]),
+  globalIgnores(["dist", "e2e/.dist", "e2e/.results"]),
   {
     // Aplica esta configuración a JS/JSX del proyecto.
     files: ["**/*.{js,jsx}"],
@@ -31,6 +31,11 @@ export default defineConfig([
       // error (CHECKIT-FRONTEND-2). Valen .then(ok, fallo) y un .finally tras el .catch.
       "promise/catch-or-return": ["error", { allowThen: true, allowFinally: true }],
     },
+  },
+  {
+    // Las pruebas de extremo a extremo corren en Node
+    files: ["e2e/**/*.js"],
+    languageOptions: { globals: globals.node },
   },
   {
     files: ["src/**/*.{js,jsx}"],
