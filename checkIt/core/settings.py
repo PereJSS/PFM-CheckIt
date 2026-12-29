@@ -390,6 +390,12 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 300.0,
         'options': {'expires': 300},
     },
+    # Eventos del PMS que siguen RECIBIDO porque su tarea se perdió
+    'reencolar-eventos-pms': {
+        'task': 'integraciones.tasks.requeue_stuck_pms_events',
+        'schedule': 300.0,
+        'options': {'expires': 300},
+    },
     # Las purgas van cada hora y no cada 24 h: el beat empieza a contar de cero en cada despliegue
     # Webhooks salientes: entregas y eventos cerrados (WEBHOOK_ENTREGAS_RETENCION_DIAS)
     'purgar-entregas-webhook': {
