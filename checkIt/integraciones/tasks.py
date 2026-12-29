@@ -73,6 +73,14 @@ def purgar_entregas_webhook():
     return purgar_entregas_antiguas()
 
 
+@shared_task(time_limit=120, soft_time_limit=100)
+def requeue_stuck_pms_events():
+    """Tarea periódica (Celery beat): recupera los eventos del PMS cuya tarea se perdió."""
+    from .services import requeue_stuck_events
+
+    return requeue_stuck_events()
+
+
 @shared_task(time_limit=600, soft_time_limit=540)
 def purge_pms_events():
     """Tarea periódica (Celery beat): borra los eventos del PMS sin inspección más antiguos que la retención."""

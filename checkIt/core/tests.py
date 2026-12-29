@@ -201,8 +201,8 @@ class LatidoCeleryTest(TestCase):
         self.assertEqual(entrada['schedule'], float(settings.SALUD_LATIDO_SEG))
         self.assertEqual(entrada['options']['expires'], settings.SALUD_LATIDO_SEG)
 
-    def test_el_limite_aguanta_una_tarea_larga_del_pool_solo(self):
-        # --pool=solo: un PDF de hasta 300 s retrasa el latido; no debe dar un 503 falso
+    def test_el_limite_aguanta_una_tarea_larga(self):
+        # Un solo proceso de tareas: un PDF de hasta 300 s retrasa el latido; no debe dar un 503 falso
         self.assertGreaterEqual(settings.SALUD_LATIDO_MAX_SEG, 300 + 2 * settings.SALUD_LATIDO_SEG)
 
     def test_worker_ready_deja_la_marca_que_espera_start_sh(self):
@@ -212,6 +212,15 @@ class LatidoCeleryTest(TestCase):
         with mock.patch.dict(os.environ, {'CHECKIT_CELERY_LISTO': str(marca)}):
             worker_ready.send(sender=None)
         self.assertTrue(marca.exists())
+
+    def test_el_worker_comparte_lo_cargado_con_sus_procesos(self):
+        import gc
+
+        from celery.signals import worker_init
+        self.addCleanup(gc.unfreeze)
+        gc.unfreeze()
+        worker_init.send(sender=None)
+        self.assertGreater(gc.get_freeze_count(), 10_000)
 
     def test_sin_la_variable_worker_ready_no_escribe_nada(self):
         from celery.signals import worker_ready

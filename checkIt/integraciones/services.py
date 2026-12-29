@@ -18,6 +18,9 @@ from .salientes import _borrar_por_lotes
 EVENTO_CHECKOUT = 'reservation.checkout'
 # Días que se conservan los eventos que no crearon inspección (ERROR/IGNORADO)
 EVENT_RETENTION_DAYS = config('WEBHOOK_EVENTOS_RETENCION_DIAS', default=90, cast=int)
+# Un RECIBIDO más antiguo se da por perdido: la tarea agota antes sus reintentos y lo deja en ERROR
+STUCK_AFTER = timedelta(minutes=10)
+SWEEP_INTERVAL = 300  # segundos, como en CELERY_BEAT_SCHEDULE
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +108,31 @@ def reabrir_para_reproceso(evento):
         )
         evento.refresh_from_db()
     return evento.estado == WebhookEvent.Estado.RECIBIDO
+
+
+def requeue_stuck_events(limit=100):
+    """
+    Vuelve a encolar los eventos que siguen RECIBIDO porque su tarea se perdió (worker muerto,
+    corte por tiempo, Redis vaciado). Si solo iba con retraso no se duplica nada: procesar_evento
+    es idempotente. Devuelve cuántos encoló.
+    """
+    from .tasks import procesar_evento_pms
+
+    ids = WebhookEvent.objects.filter(
+        estado=WebhookEvent.Estado.RECIBIDO, recibido__lt=timezone.now() - STUCK_AFTER,
+    ).order_by('recibido').values_list('pk', flat=True)[:limit]
+    requeued = 0
+    for pk in ids:
+        try:
+            # Caduca antes del barrido siguiente: con la cola parada no se acumulan copias
+            procesar_evento_pms.apply_async(args=[pk], retry=False, expires=SWEEP_INTERVAL)
+        except Exception as exc:
+            logger.warning('Broker Celery no disponible (%s): los eventos del PMS esperan', type(exc).__name__)
+            break
+        requeued += 1
+    if requeued:
+        logger.warning('Eventos del PMS atascados en RECIBIDO que se vuelven a encolar: %s', requeued)
+    return requeued
 
 
 def purge_old_events(days=EVENT_RETENTION_DAYS, batch=500):

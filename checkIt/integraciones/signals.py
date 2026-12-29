@@ -9,6 +9,7 @@ post_save congela el manifiesto antes de que aquí se emita inspeccion.completad
 """
 import logging
 
+from celery.exceptions import SoftTimeLimitExceeded
 from decouple import config
 from django.db import OperationalError, connections, transaction
 from django.db.models.signals import post_save, pre_delete, pre_save
@@ -88,6 +89,8 @@ def _emitir(tipo, inspeccion, extra=None):
         # Savepoint: un fallo al emitir no debe romper el guardado de la inspección
         with transaction.atomic():
             emitir_evento(tipo, inspeccion, extra=extra)
+    except SoftTimeLimitExceeded:
+        raise  # no es un fallo al avisar: es la tarea entera la que se corta (ver anunciar)
     except Exception:
         # Con `extra`: es lo único que no se puede reconstruir (p. ej. la raíz reabierta)
         logger.exception("No se pudo emitir el webhook %s de la inspección %s (extra=%s)", tipo, inspeccion.pk, extra)
