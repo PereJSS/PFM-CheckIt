@@ -819,6 +819,15 @@ class SenalesSalientesTest(BaseSalientesTest):
         evento = EventoSaliente.objects.get(tipo='pdf.listo')
         self.assertEqual(evento.estado, EventoSaliente.Estado.PENDIENTE)
 
+    def test_a_time_limit_while_announcing_does_not_leave_a_ready_report_without_event(self, mock_encolar):
+        from celery.exceptions import SoftTimeLimitExceeded
+        with patch('integraciones.salientes._destinos_suscritos', side_effect=SoftTimeLimitExceeded()):
+            self._generar_pdf()
+        self.inspeccion.refresh_from_db()
+        # Se deshacen los dos: el reintento vuelve a generar el acta y avisa
+        self.assertNotEqual(self.inspeccion.pdf_estado, Inspeccion.PdfEstado.LISTO)
+        self.assertFalse(EventoSaliente.objects.filter(tipo='pdf.listo').exists())
+
     def test_si_falla_una_senal_al_completar_no_queda_completada_sin_evento(self, mock_encolar):
         self.inspeccion.operario = self.operario
         self.inspeccion.save()
@@ -1158,6 +1167,19 @@ class TestigoRaizTest(BaseSalientesTest):
         evento = EventoSaliente.objects.get(tipo='manifiesto.sellado')
         self.assertEqual(evento.estado, EventoSaliente.Estado.PENDIENTE)
         self.assertIsNotNone(evento.datos['manifiesto']['tsa_timestamp'])
+
+    def test_a_time_limit_while_announcing_does_not_leave_a_seal_without_event(self, mock_encolar):
+        from celery.exceptions import SoftTimeLimitExceeded
+        self._completar()
+        with patch('integraciones.salientes._destinos_suscritos', side_effect=SoftTimeLimitExceeded()), \
+                self.assertRaises(SoftTimeLimitExceeded):
+            self._sellar()
+        self.inspeccion.refresh_from_db()
+        self.assertIsNone(self.inspeccion.manifiesto_tsa_token)
+        self.assertFalse(EventoSaliente.objects.filter(tipo='manifiesto.sellado').exists())
+        # El re-sellado periódico lo recoge, y esta vez avisa
+        self.assertTrue(self._sellar())
+        self.assertTrue(EventoSaliente.objects.filter(tipo='manifiesto.sellado').exists())
 
     def test_completada_lleva_la_raiz_congelada_sin_sello(self, mock_encolar):
         self._completar()
