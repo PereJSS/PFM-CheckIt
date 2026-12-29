@@ -435,6 +435,7 @@ Seguridad:
 - La API Key **solo** sirve en `/webhooks/pms/`; no da acceso al resto de la API (que sigue siendo JWT). Una clave filtrada no permite leer evidencias ni gestionar operarios.
 - El evento solo puede crear inspecciones en propiedades del admin dueño de la clave.
 - Idempotencia por `(admin, provider, event_id)` + bloqueo de fila al procesar: los reintentos nunca duplican inspecciones.
+- **Recuperación**: Celery beat ejecuta cada 5 min `requeue_stuck_pms_events`, que vuelve a encolar los eventos que llevan más de 10 min en `RECIBIDO` porque su tarea se perdió (worker muerto, Redis vaciado).
 - `data.property_id` se normaliza (texto, sin espacios) igual que el `external_id` de la propiedad.
 - **Datos mínimos (RGPD):** de `data` solo se guarda `property_id`, y solo en `reservation.checkout`; lo demás que mande el PMS (p. ej. datos del huésped) se descarta al recibirlo. `event_id`, `provider`, `event_type` y `property_id` se guardan tal cual: no deben llevar datos personales.
 - Los eventos en `ERROR` o `IGNORADO` se borran a los `WEBHOOK_EVENTOS_RETENCION_DIAS` días del último intento. Los `PROCESADO` se conservan, porque evitan que un reenvío duplique la inspección.
