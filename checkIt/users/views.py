@@ -8,7 +8,6 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenBlacklistSerializer
 from rest_framework_simplejwt.views import TokenBlacklistView, TokenObtainPairView, TokenRefreshView
@@ -18,7 +17,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from rest_framework import serializers
 from .branding import InvalidLogo, process_logo
 from .permissions import IsAdmin
-from .throttles import LoginUsuarioThrottle
+from .throttles import AuthScopedThrottle, LoginUsuarioThrottle
 from .models import ClientBrand, User
 from .serializers import (
     AdminRegisterSerializer, BrandNameSerializer, LogoUploadSerializer, LoginSerializer, OperarioCreateSerializer, RefrescoUsuarioActivoSerializer,
@@ -45,7 +44,7 @@ _401_TOKEN = OpenApiResponse(description='Refresh token no válido, caducado, ya
 class ThrottledTokenObtainPairView(TokenObtainPairView):
     """Login con límite de peticiones (scope 'auth') contra fuerza bruta. Devuelve el
     JWT y además abre una sesión de Django (cookie httpOnly; ADR-004, paso 2)."""
-    throttle_classes = [ScopedRateThrottle, LoginUsuarioThrottle]
+    throttle_classes = [AuthScopedThrottle, LoginUsuarioThrottle]
     throttle_scope = 'auth_login'
     # Solo JSON: un formulario de otra web no puede enviarlo sin CORS, así que no puede
     # abrir en el navegador de la víctima la sesión de la cuenta del atacante (login CSRF)
@@ -72,7 +71,7 @@ class ThrottledTokenRefreshView(TokenRefreshView):
     peticiones desde la misma IP responde 429 con la cabecera Retry-After."""
     # Sin límite se pueden probar refresh tokens filtrados sin freno. Cuota propia
     # para no bloquear a quien acaba de fallar el login.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AuthScopedThrottle]
     throttle_scope = 'auth_refresh'
 
 
@@ -92,7 +91,7 @@ class ThrottledLogoutView(TokenBlacklistView):
     de Django. No exige el access token (puede haber caducado); el refresh es la
     credencial. El access sigue valiendo hasta que caduca. Sin refresh, cierra la sesión
     de Django si la hay, con el token CSRF (ADR-004, paso 2)."""
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AuthScopedThrottle]
     throttle_scope = 'auth_logout'
 
     def post(self, request, *args, **kwargs):
@@ -119,7 +118,7 @@ class ValidarInvitacionView(APIView):
     permission_classes = [AllowAny]
     # Público: un JWT viejo que mande el navegador no debe convertir la respuesta en un 401
     authentication_classes = []
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AuthScopedThrottle]
     throttle_scope = 'auth_invitacion'
 
     @extend_schema(
@@ -142,7 +141,7 @@ class RegisterAdminView(APIView):
     """Alta de un administrador (cliente). Solo con una invitación de un solo uso."""
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AuthScopedThrottle]
     throttle_scope = 'auth_register'
 
     @extend_schema(
@@ -257,7 +256,7 @@ def _brand_data(user):
 class _BrandBase(APIView):
     """Siempre sobre la marca de quien pregunta: no hay id que probar."""
     permission_classes = [IsAuthenticated, IsAdmin]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AuthScopedThrottle]
     throttle_scope = 'brand'
 
 

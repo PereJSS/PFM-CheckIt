@@ -122,10 +122,11 @@ class EvidenciaAdmin(admin.ModelAdmin):
     def _bloquear_abiertas(*inspeccion_ids):
         """El mismo bloqueo que la subida de fotos y el completado: si entre el formulario y
         el guardado alguien completó la inspección, el cambio no entra (iría fuera del sello)."""
+        # En orden de pk: dos cambios cruzados no se esperan el uno al otro.
         # list(): bloquea todas las filas; un filter(estado=...) solo bloquearía las completadas
         estados = list(Inspeccion.objects.select_for_update().filter(
             pk__in=[i for i in inspeccion_ids if i],
-        ).values_list('estado', flat=True))
+        ).order_by('pk').values_list('estado', flat=True))
         if Inspeccion.Estado.COMPLETADA in estados:
             raise PermissionDenied('La inspección se ha completado: su manifiesto ya está sellado.')
 

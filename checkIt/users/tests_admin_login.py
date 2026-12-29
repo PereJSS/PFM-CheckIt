@@ -1,4 +1,8 @@
 """Límite de intentos en el login del admin de Django (/admin/login/), que no pasa por DRF."""
+import threading
+import time
+from unittest.mock import patch
+
 from django.conf import settings
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -6,7 +10,8 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from core.testing import limitar
 
 from .models import User
-from .throttles import LoginUsuarioThrottle
+from .throttles import LoginUsuarioThrottle, _LoginAdminIpThrottle
+from .views import ThrottledTokenObtainPairView
 
 LOGIN_ADMIN = '/admin/login/'
 CLAVE = 'Pass1234!'
@@ -130,3 +135,39 @@ class UsernameThrottleKeyTest(SimpleTestCase):
     def test_lone_surrogate_does_not_break_the_key(self):
         # JSON permite "\ud800", que no se puede codificar en UTF-8
         self.assertTrue(self._key('\ud800'))
+
+
+class SimultaneousAttemptsTest(SimpleTestCase):
+    """La web atiende varias peticiones a la vez: enviarlas juntas no da más intentos."""
+
+    def _allowed(self, throttle_class):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        request = type('Request', (), {
+            'data': {'username': 'su'}, 'META': {'REMOTE_ADDR': '1.1.1.1'}, 'user': None,
+        })()
+        view = type('View', (), {'throttle_scope': 'auth_login'})()
+        allowed, real_get = [], cache.get
+
+        def slow_get(*args, **kwargs):
+            value = real_get(*args, **kwargs)
+            time.sleep(0.05)
+            return value
+
+        def attempt():
+            allowed.append(throttle_class().allow_request(request, view))
+
+        with limitar(auth_login='2/min', auth_usuario='2/min'), patch.object(throttle_class, 'cache') as slow_cache:
+            slow_cache.get, slow_cache.set = slow_get, cache.set
+            threads = [threading.Thread(target=attempt) for _ in range(6)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+        self.assertEqual(len(allowed), 6)
+        return sum(allowed)
+
+    def test_login_limits_count_every_attempt(self):
+        for throttle_class in (*ThrottledTokenObtainPairView.throttle_classes, _LoginAdminIpThrottle):
+            with self.subTest(throttle=throttle_class.__name__):
+                self.assertEqual(self._allowed(throttle_class), 2)
