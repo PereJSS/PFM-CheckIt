@@ -4,33 +4,31 @@ import os
 import tempfile
 import time
 
+from core.observabilidad import avisar
+
 from .services.tsa import solicitar_sello_tiempo
 
 logger = logging.getLogger(__name__)
 
 
-PDF_SOFT_TIME_LIMIT = 270
-
-
 @shared_task(ignore_result=True, time_limit=60, soft_time_limit=50)
-def mark_timed_out_report(inspeccion_id):
-    """Pasa a ERROR el acta cortada, para que se pueda volver a pedir enseguida."""
-    from datetime import timedelta
-
-    from django.utils import timezone
+def mark_interrupted_report(inspeccion_id, cut_at):
+    """Pasa a ERROR el acta cuyo proceso murió en `cut_at`, para que se pueda volver a pedir enseguida."""
+    from datetime import datetime
 
     from .models import Inspeccion
 
-    # El intento cortado llevaba más que el límite suave. Uno más reciente es de otra petición
-    started_before = timezone.now() - timedelta(seconds=PDF_SOFT_TIME_LIMIT)
+    # Un intento que empezó después del corte es de otra petición
     if Inspeccion.objects.filter(
-        pk=inspeccion_id, pdf_estado=Inspeccion.PdfEstado.GENERANDO, pdf_generando_desde__lt=started_before,
+        pk=inspeccion_id, pdf_estado=Inspeccion.PdfEstado.GENERANDO,
+        pdf_generando_desde__lte=datetime.fromisoformat(cut_at),
     ).update(pdf_estado=Inspeccion.PdfEstado.ERROR):
-        logger.error('El acta de la inspección %s se cortó por tiempo: queda en ERROR', inspeccion_id)
+        logger.error('El proceso que generaba el acta de la inspección %s murió: queda en ERROR', inspeccion_id)
+        avisar('Acta interrumpida: el proceso que la generaba murió', inspeccion_id=inspeccion_id)
 
 
 @shared_task(
-    bind=True, max_retries=3, default_retry_delay=60, time_limit=300, soft_time_limit=PDF_SOFT_TIME_LIMIT,
+    bind=True, max_retries=3, default_retry_delay=60, time_limit=300, soft_time_limit=270,
     Request='inspecciones.report_request:ReportRequest',
 )
 def generar_pdf_async(self, inspeccion_id):

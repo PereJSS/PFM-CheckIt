@@ -2,7 +2,7 @@ import hashlib
 import os
 import re
 import tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
 from unittest.mock import patch, MagicMock
 
@@ -1315,52 +1315,78 @@ class GenerarPdfReintentoTest(TestCase):
         self.assertEqual(self._estado(), Inspeccion.PdfEstado.LISTO)
 
 
-class TimedOutReportTest(TestCase):
-    """El corte duro mata el proceso de la tarea: el acta se marca desde fuera, sin esperar 15 min."""
+class InterruptedReportTest(TestCase):
+    """Si el proceso de la tarea muere, por tiempo o por memoria, el acta se marca desde fuera,
+    sin esperar 15 min."""
 
     def setUp(self):
         admin = User.objects.create_user(username='admin_t', password='x', role=User.Role.ADMIN)
         prop = Propiedad.objects.create(owner=admin, nombre='P', direccion='C')
         self.insp = Inspeccion.objects.create(propiedad=prop)
 
-    def _mark(self, state, seconds_ago):
-        from .tasks import mark_timed_out_report
+    def _mark(self, state, started_after_cut):
+        from .tasks import mark_interrupted_report
+        cut_at = timezone.now()
         Inspeccion.objects.filter(pk=self.insp.pk).update(
-            pdf_estado=state, pdf_generando_desde=timezone.now() - timedelta(seconds=seconds_ago),
+            pdf_estado=state, pdf_generando_desde=cut_at + timedelta(seconds=started_after_cut),
         )
-        mark_timed_out_report.apply(args=[self.insp.pk]).get()
+        with patch('inspecciones.tasks.avisar') as alert:
+            mark_interrupted_report.apply(args=[self.insp.pk, cut_at.isoformat()]).get()
         self.insp.refresh_from_db()
-        return self.insp.pdf_estado
+        return self.insp.pdf_estado, alert
 
-    def test_the_cut_report_can_be_requested_again(self):
-        # Al cortarlo a los 300 s, la fecha de inicio es algo posterior a la entrega de la tarea
-        with self.assertLogs('inspecciones.tasks', level='ERROR'):
-            self.assertEqual(self._mark(Inspeccion.PdfEstado.GENERANDO, 299), Inspeccion.PdfEstado.ERROR)
+    def test_the_interrupted_report_can_be_requested_again_and_is_alerted(self):
+        # Sin memoria puede morir a los pocos segundos de empezar
+        for started in (-299, -2):
+            with self.subTest(started=started), self.assertLogs('inspecciones.tasks', level='ERROR'):
+                state, alert = self._mark(Inspeccion.PdfEstado.GENERANDO, started)
+                self.assertEqual(state, Inspeccion.PdfEstado.ERROR)
+                alert.assert_called_once_with(
+                    'Acta interrumpida: el proceso que la generaba murió', inspeccion_id=self.insp.pk,
+                )
 
     def test_a_newer_attempt_or_a_finished_report_is_left_alone(self):
-        self.assertEqual(self._mark(Inspeccion.PdfEstado.GENERANDO, 5), Inspeccion.PdfEstado.GENERANDO)
-        self.assertEqual(self._mark(Inspeccion.PdfEstado.LISTO, 299), Inspeccion.PdfEstado.LISTO)
+        for state, started in ((Inspeccion.PdfEstado.GENERANDO, 1), (Inspeccion.PdfEstado.LISTO, -299)):
+            with self.subTest(state=state):
+                after, alert = self._mark(state, started)
+                self.assertEqual(after, state)
+                alert.assert_not_called()
 
-    def _time_out(self, soft, **broker):
+    def _call(self, handler, *args, **broker):
         from celery.utils.imports import symbol_by_name
-        from .tasks import generar_pdf_async, mark_timed_out_report
+        from .tasks import generar_pdf_async, mark_interrupted_report
         cls = symbol_by_name(generar_pdf_async.Request)
-        with patch('celery.worker.request.Request.on_timeout') as base, \
-                patch.object(mark_timed_out_report, 'apply_async', **broker) as enqueue:
+        with patch(f'celery.worker.request.Request.{handler}') as base, \
+                patch.object(mark_interrupted_report, 'apply_async', **broker) as enqueue:
             # El super() sin argumentos exige una instancia de verdad
             instance = cls.__new__(cls)
             with patch.object(cls, 'args', [self.insp.pk], create=True):
-                instance.on_timeout(soft, 300)
-        base.assert_called_once_with(soft, 300)
+                getattr(instance, handler)(*args)
+        base.assert_called_once()
         return enqueue
 
-    def test_only_the_hard_cut_marks_the_report(self):
-        self._time_out(soft=True).assert_not_called()  # la propia tarea reintenta
-        self._time_out(soft=False).assert_called_once_with(args=[self.insp.pk], retry=False)
+    def _fail(self, error):
+        from billiard.einfo import ExceptionInfo
+        try:
+            raise error
+        except error:
+            return self._call('on_failure', ExceptionInfo())  # como lo entrega billiard: envuelto
+
+    def test_only_a_dead_process_marks_the_report(self):
+        from billiard.exceptions import WorkerLostError
+        # La propia tarea reintenta o anota su error
+        self._call('on_timeout', True, 270).assert_not_called()
+        self._fail(RuntimeError).assert_not_called()
+        for enqueue in (self._call('on_timeout', False, 300), self._fail(WorkerLostError)):
+            enqueue.assert_called_once()
+            pk, cut_at = enqueue.call_args.kwargs['args']
+            self.assertEqual(pk, self.insp.pk)
+            self.assertLess(abs(timezone.now() - datetime.fromisoformat(cut_at)), timedelta(seconds=30))
+            self.assertIs(enqueue.call_args.kwargs['retry'], False)
 
     def test_a_broker_down_does_not_break_the_worker(self):
         with self.assertLogs('inspecciones.report_request', level='WARNING'):
-            self._time_out(soft=False, side_effect=ConnectionError())
+            self._call('on_timeout', False, 300, side_effect=ConnectionError())
 
 
 class CamposPdfSoloLecturaTest(APITestCase):

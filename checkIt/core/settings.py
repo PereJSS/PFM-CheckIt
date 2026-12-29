@@ -332,6 +332,9 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TIMEZONE = 'UTC'
+# Para las tareas que no ponen los suyos: con un solo proceso, una colgada para todas las demás
+CELERY_TASK_SOFT_TIME_LIMIT = 270
+CELERY_TASK_TIME_LIMIT = 300
 # Si Redis no responde, fallar rápido al publicar tareas desde una petición HTTP
 CELERY_BROKER_CONNECTION_TIMEOUT = 2
 CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2}
