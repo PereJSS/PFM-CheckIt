@@ -1,8 +1,9 @@
+import gc
 import os
 from pathlib import Path
 
 from celery import Celery
-from celery.signals import worker_ready
+from celery.signals import worker_init, worker_ready
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 
@@ -21,6 +22,14 @@ def latido():
 
     connection.ensure_connection()
     registrar_latido()
+
+
+@worker_init.connect
+def share_loaded_code(**kwargs):
+    """Antes de crear los procesos del beat y de las tareas. Al revisar los objetos ya cargados, el
+    recolector de cada proceso los escribe y deja de compartirlos: eran unos 35 MB más."""
+    gc.collect()
+    gc.freeze()
 
 
 @worker_ready.connect

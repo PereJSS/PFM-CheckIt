@@ -15,10 +15,13 @@
 #
 # El beat va dentro del worker (-B): si muriera solo él, este script no lo vería; lo cubre
 # el latido de /healthz/celery.
+# Las tareas van en un proceso aparte (prefork), y no en el del worker (solo), porque solo así se
+# aplican sus límites de tiempo: una colgada bloqueaba todas las demás. El tope de memoria (en
+# KB) cambia ese proceso por uno nuevo tras una tarea pesada; si no, no la devuelve.
 # CHECKIT_CMD_CELERY / CHECKIT_CMD_WEB solo existen para los tests (core/tests.py).
 set -u
 
-CMD_CELERY=${CHECKIT_CMD_CELERY:-celery -A core worker -B --pool=solo --loglevel=info}
+CMD_CELERY=${CHECKIT_CMD_CELERY:-celery -A core worker -B --pool=prefork --concurrency=1 --max-memory-per-child=130000 --loglevel=info}
 CMD_WEB=${CHECKIT_CMD_WEB:-gunicorn core.wsgi}
 ESPERA=${CHECKIT_ESPERA_CELERY_SEG:-60}
 
