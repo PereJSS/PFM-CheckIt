@@ -99,6 +99,20 @@ class Inspeccion(models.Model):
         return estados.get(self.estado, self.estado)
 
 
+class InspectionCreationKey(models.Model):
+    """La Idempotency-Key con la que un cliente creó una inspección: repetir la petición devuelve
+    esa y no crea otra. Aparte de Inspeccion porque es única por cliente, que allí cuelga de la
+    propiedad."""
+    inspeccion = models.OneToOneField(Inspeccion, on_delete=models.CASCADE, related_name='creation_key')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    key = models.CharField(max_length=64)
+    # Huella de los datos enviados: la misma clave con otros datos no es una repetición
+    fingerprint = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['owner', 'key'], name='creation_key_unique_per_owner')]
+
+
 # Extensión por tipo de imagen admitido (la vista solo deja pasar estos content_type)
 EXTENSION_POR_TIPO = {
     'image/jpeg': '.jpg',
