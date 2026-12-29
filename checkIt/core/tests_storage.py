@@ -12,12 +12,14 @@ _SCRIPT = """
 import json, django
 django.setup()
 from django.core.files.storage import default_storage as s
-print(json.dumps([type(s._wrapped).__name__ if s.bucket_name else '', s.max_memory_size, s.transfer_config.use_threads]))
+print(json.dumps([type(s._wrapped).__name__ if s.bucket_name else '', s.max_memory_size, s.transfer_config.use_threads,
+    s.connection.meta.client.meta.config.connect_timeout, s.connection.meta.client.meta.config.read_timeout,
+    s.connection.meta.client.meta.config.retries, s.url('foto.jpg')]))
 """
 
 
-class S3MemoryTest(SimpleTestCase):
-    def test_large_files_go_to_disk_and_upload_one_part_at_a_time(self):
+class S3SettingsTest(SimpleTestCase):
+    def _settings(self):
         env = {
             **os.environ, 'DJANGO_SETTINGS_MODULE': 'core.settings', 'SECRET_KEY': 'test',
             'AWS_STORAGE_BUCKET_NAME': 'pruebas', 'AWS_ACCESS_KEY_ID': 'x', 'AWS_SECRET_ACCESS_KEY': 'x',
@@ -27,8 +29,18 @@ class S3MemoryTest(SimpleTestCase):
             [sys.executable, '-W', 'ignore', '-c', _SCRIPT],
             cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=60, check=True,
         ).stdout
-        name, in_memory, threads = json.loads(out.splitlines()[-1])
+        name, *values = json.loads(out.splitlines()[-1])
         self.assertEqual(name, 'S3Storage')
+        return values
+
+    def test_large_files_go_to_disk_and_upload_one_part_at_a_time(self):
+        in_memory, threads, *_ = self._settings()
         # 0 quiere decir «sin límite»: nunca pasaría a disco
         self.assertTrue(0 < in_memory <= 5 * 1024 * 1024)
         self.assertFalse(threads)
+
+    def test_a_silent_bucket_does_not_hold_the_request_for_minutes(self):
+        *_, connect, read, retries, url = self._settings()
+        # Los de la librería: 60 s cada uno y 5 intentos
+        self.assertLessEqual((connect + read) * retries['total_max_attempts'], 60)
+        self.assertIn('X-Amz-Algorithm=AWS4-HMAC-SHA256', url)  # la firma que admite R2

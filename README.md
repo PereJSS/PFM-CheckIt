@@ -592,7 +592,7 @@ Configuración actual de producción (servicio web con *Root Directory* `checkIt
 | `REDIS_URL` | *Internal URL* de un **Key Value** de Render (plan gratuito, misma región que el web) |
 | `NUM_PROXIES` | `2` |
 
-Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Background Workers de Render no tienen plan gratuito. Las tareas van de una en una en un proceso aparte (`--pool=prefork --concurrency=1`): así se aplican sus límites de tiempo, que `--pool=solo` ignora, y una tarea colgada no bloquea las demás. `--max-memory-per-child` cambia ese proceso por uno nuevo si una tarea lo dejó con más de 130 MB (un acta lo deja en unos 150), para no agotar los 512. `core/celery.py` hace que los procesos compartan el código ya cargado. Limitaciones: comparte memoria con gunicorn y se duerme con el servicio web en el plan gratuito.
+Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Background Workers de Render no tienen plan gratuito. Las tareas van de una en una en un proceso aparte (`--pool=prefork --concurrency=1`): así se aplican sus límites de tiempo, que `--pool=solo` ignora, y una tarea colgada no bloquea las demás. `--max-memory-per-child` cambia ese proceso por uno nuevo si una tarea lo dejó con más de 130 MB (un acta lo deja en unos 150), para no agotar los 512. `core/celery.py` hace que los procesos compartan el código ya cargado. La web atiende hasta 4 peticiones a la vez (`gthread`), pero decodifica las fotos de una en una (`core/images.py`), porque cada una puede pedir 150 MB. Limitaciones: comparte memoria con gunicorn y se duerme con el servicio web en el plan gratuito.
 
 **Si Celery se cae** (como el 4 nov, cuando `kombu` 5.7.0 lo tumbó y la web siguió «live»):
 

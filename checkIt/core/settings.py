@@ -109,6 +109,11 @@ if os.environ.get('DB_HOST'):
             'PASSWORD': os.environ.get('DB_PASSWORD'),
             'HOST': os.environ.get('DB_HOST'),
             'PORT': os.environ.get('DB_PORT', '5432'),
+            # Abrir una por petición cuesta varios viajes. Se comprueba antes de reutilizarla:
+            # Render reinicia la base de datos en sus mantenimientos
+            'CONN_MAX_AGE': 60,
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {'connect_timeout': 5},
         }
     }
 else:
@@ -172,6 +177,7 @@ STORAGES = {
 }
 if AWS_STORAGE_BUCKET_NAME:
     from boto3.s3.transfer import TransferConfig
+    from botocore.config import Config
 
     STORAGES['default'] = {
         'BACKEND': 'storages.backends.s3.S3Storage',
@@ -181,7 +187,11 @@ if AWS_STORAGE_BUCKET_NAME:
             'secret_key': config('AWS_SECRET_ACCESS_KEY'),
             'endpoint_url': config('AWS_S3_ENDPOINT_URL', default=None),
             'region_name': config('AWS_S3_REGION_NAME', default='auto'),
-            'signature_version': 's3v4',
+            # Por defecto espera 60 s y prueba 5 veces: minutos con la petición retenida
+            'client_config': Config(
+                signature_version='s3v4', connect_timeout=5, read_timeout=20,
+                retries={'total_max_attempts': 2, 'mode': 'standard'},
+            ),
             # Bucket privado: las URL de las fotos van firmadas y caducan
             'default_acl': None,
             'querystring_auth': True,
@@ -335,6 +345,8 @@ CELERY_TIMEZONE = 'UTC'
 # Para las tareas que no ponen los suyos: con un solo proceso, una colgada para todas las demás
 CELERY_TASK_SOFT_TIME_LIMIT = 270
 CELERY_TASK_TIME_LIMIT = 300
+# Por defecto reserva 4: si el worker muere, Redis tarda una hora en devolver las que no empezó
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # Si Redis no responde, fallar rápido al publicar tareas desde una petición HTTP
 CELERY_BROKER_CONNECTION_TIMEOUT = 2
 CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2}

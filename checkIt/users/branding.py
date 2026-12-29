@@ -3,7 +3,7 @@ import io
 
 from PIL import Image, ImageOps
 
-from core.images import has_oversized_exif, is_unsafe_jpeg
+from core.images import decode_lock, has_oversized_exif, is_unsafe_jpeg
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
 # Lo que se guarda en la base de datos, ya procesado
@@ -29,7 +29,7 @@ def process_logo(upload):
     if is_unsafe_jpeg(data):
         raise InvalidLogo(NOT_AN_IMAGE)
     try:
-        with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as original:
+        with decode_lock, Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as original:
             if original.width * original.height > MAX_LOGO_PIXELS:
                 raise InvalidLogo('El logotipo tiene demasiados píxeles: redúcelo antes de subirlo.')
             # MPO: un JPEG de móvil con otra imagen dentro; se usa la primera
