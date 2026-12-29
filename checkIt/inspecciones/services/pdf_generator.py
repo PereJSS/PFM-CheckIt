@@ -151,18 +151,17 @@ def _datetime(value):
 
 def _leer_foto(evidencia):
     """
-    La foto en memoria, leída a través del storage (S3/R2 no tiene ruta local),
-    o None si no está disponible.
+    La foto en memoria, leída a través del storage (S3/R2 no tiene ruta local), o None si ya no
+    existe. Cualquier otro fallo sube y la tarea lo reintenta: seguir firmaría un acta sin una
+    foto que sí está.
     """
     if not evidencia.foto:
         return None
     try:
         with evidencia.foto.open('rb') as f:
             return io.BytesIO(f.read())
-    except SoftTimeLimitExceeded:
-        # Seguir firmaría un acta con fotos que «no se pudieron leer»
-        raise
-    except Exception:  # nosec B110 — el informe se genera igual, con un aviso en su lugar
+    except FileNotFoundError:
+        logger.error('La foto de la evidencia %s no está en el almacén: el acta sale sin ella', evidencia.pk)
         return None
 
 

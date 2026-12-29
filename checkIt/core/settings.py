@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import os
 from pathlib import Path
 import sys
+from corsheaders.defaults import default_headers
 from decouple import config, Csv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -209,6 +210,8 @@ if AWS_STORAGE_BUCKET_NAME:
 TESTING = len(sys.argv) > 1 and sys.argv[1] == 'test'
 if TESTING:
     STORAGES['default'] = {'BACKEND': 'django.core.files.storage.InMemoryStorage'}
+    # El cifrado normal es lento a propósito: se llevaba la mayor parte de la suite. Solo aquí
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field
@@ -308,6 +311,9 @@ FRONTEND_URL = config('FRONTEND_URL', default='https://pfm-check-it.vercel.app')
 CORS_ALLOWED_ORIGINS = [
     'https://pfm-check-it.vercel.app',
 ]
+
+# El panel, en otro dominio, la manda al crear inspecciones
+CORS_ALLOW_HEADERS = [*default_headers, 'idempotency-key']
 
 CSRF_TRUSTED_ORIGINS = [
     'https://pfm-check-it.vercel.app',

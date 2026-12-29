@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import re
 import unicodedata
@@ -31,11 +32,13 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers as drf_serializers
 from django.shortcuts import get_object_or_404
-from .models import ESTANCIA_MAX, ChecklistInspeccion, Evidencia, PuntoInspeccion, motivo_descripcion_no_valida
+from .models import (
+    ESTANCIA_MAX, ChecklistInspeccion, Evidencia, InspectionCreationKey, PuntoInspeccion, motivo_descripcion_no_valida,
+)
 from .services.checklist import faltas_para_completar, instanciar_checklist, plantilla_efectiva, resumen
 from propiedades.models import PlantillaChecklist
 from django.http import HttpResponse
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.conf import settings
 from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, QuerySet, Subquery
 from django.utils import timezone
@@ -211,6 +214,13 @@ def _can_access_evidence(usuario, evidencia):
         )
     )
 
+IDEMPOTENCY_KEY = re.compile(r'[\x21-\x7e]{1,64}')
+
+
+class _KeyTaken(Exception):
+    """Otra petición con la misma Idempotency-Key acabó antes."""
+
+
 class _LockedChange(Exception):
     """Un cambio de tipo, referencia o propiedad que ya no se admite."""
 
@@ -382,6 +392,35 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             )
         return qs
 
+    def _created_with(self, key, fingerprint):
+        """Respuesta a una creación repetida con esta clave, o None si no se ha usado."""
+        used = InspectionCreationKey.objects.filter(owner=self.request.user, key=key).first()
+        if used is None:
+            return None
+        # Por get_queryset: si la propiedad ha cambiado de cliente, ya no se enseña
+        inspeccion = self.get_queryset().filter(pk=used.inspeccion_id).first()
+        if inspeccion is None or used.fingerprint != fingerprint:
+            return Response(
+                {"error": "Esta petición ya se usó para crear otra inspección. "
+                          "Comprueba la lista antes de volver a crearla."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(self.get_serializer(inspeccion).data)
+
+    @extend_schema(
+        parameters=[OpenApiParameter(
+            'Idempotency-Key', OpenApiTypes.STR, OpenApiParameter.HEADER, required=False,
+            description='De 1 a 64 caracteres ASCII sin espacios, única por cliente. Repetir la petición '
+                        'con la misma clave devuelve la inspección ya creada en vez de crear otra.',
+        )],
+        responses={
+            201: InspeccionSerializer,
+            200: OpenApiResponse(InspeccionSerializer, description='Ya se había creado con esta Idempotency-Key'),
+            400: OpenApiResponse(description='Datos o Idempotency-Key no válidos'),
+            403: OpenApiResponse(description='No es administrador o la propiedad no es suya'),
+            409: OpenApiResponse(description='La Idempotency-Key ya se usó con otros datos'),
+        },
+    )
     def create(self, request, *args, **kwargs):
         usuario = request.user
         if not _is_admin_user(usuario):
@@ -389,6 +428,19 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 {"error": "Solo un administrador puede crear inspecciones."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        key, fingerprint = request.headers.get('Idempotency-Key'), ''
+        if key is not None:
+            if not IDEMPOTENCY_KEY.fullmatch(key):
+                return Response(
+                    {"error": "Idempotency-Key debe tener de 1 a 64 caracteres ASCII, sin espacios."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            fingerprint = hashlib.sha256(json.dumps(request.data, sort_keys=True, default=str).encode()).hexdigest()
+            # Antes de validar: lo que haya cambiado desde entonces no convierte en error la repetición
+            repeated = self._created_with(key, fingerprint)
+            if repeated:
+                return repeated
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -419,7 +471,20 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         try:
             with transaction.atomic():
                 self.perform_create(serializer)
+                if key is not None:
+                    # Con otra igual a medias, PostgreSQL espera aquí a que acabe
+                    try:
+                        InspectionCreationKey.objects.create(
+                            inspeccion=serializer.instance, owner=usuario, key=key, fingerprint=fingerprint,
+                        )
+                    except IntegrityError as exc:
+                        raise _KeyTaken from exc
                 instanciar_checklist(serializer.instance, plantilla)
+        except _KeyTaken:
+            # Lo de esta petición ya se ha deshecho. Sin fila, la otra se borró entretanto
+            return self._created_with(key, fingerprint) or Response(
+                {"error": "No se pudo crear la inspección. Vuelve a intentarlo."}, status=status.HTTP_409_CONFLICT,
+            )
         except DjangoValidationError as e:
             # Plantilla guardada sin validar (shell, datos viejos): no se crea nada
             usada = plantilla or plantilla_efectiva(propiedad)

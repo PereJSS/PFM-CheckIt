@@ -346,7 +346,7 @@ Una plantilla es `{"estancias": [{"nombre", "puntos": [{"texto", "requiere_foto"
 | Método    | Ruta                             | Descripción                          | Auth                                        |
 | --------- | -------------------------------- | ------------------------------------ | ------------------------------------------- |
 | GET       | /inspecciones/                   | Lista inspecciones filtradas por rol | JWT                                         |
-| POST      | /inspecciones/                   | Crea inspección                      | JWT                                         |
+| POST      | /inspecciones/                   | Crea inspección. Con la cabecera opcional `Idempotency-Key` (1-64 caracteres ASCII sin espacios, única por cliente), repetir la petición devuelve `200` con la ya creada; con otros datos, `409` | JWT                                         |
 | GET       | /inspecciones/{id}/              | Detalle inspección                   | JWT con alcance por rol                     |
 | PUT/PATCH | /inspecciones/{id}/              | Actualiza inspección                 | JWT con alcance por rol                     |
 | DELETE    | /inspecciones/{id}/              | Elimina inspección                   | JWT con alcance por rol                     |

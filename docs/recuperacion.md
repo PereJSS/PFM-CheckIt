@@ -43,6 +43,11 @@ documentación el 8 dic 2026 ([rollbacks](https://render.com/docs/rollbacks),
    La `inspecciones` 0018 (tipo y referencia) no hace falta deshacerla: la versión anterior
    funciona con ella, y deshacerla borraría esos datos. Con una excepción: esa versión no
    puede borrar una inspección que sea la referencia de otra (da 500 y no se borra nada).
+   La `inspecciones` 0019 (claves de `Idempotency-Key`) sí hay que deshacerla antes, con
+   `python manage.py migrate inspecciones 0018`: la versión anterior no conoce la tabla y no
+   podría borrar una inspección creada con clave, ni su propiedad (500). Solo se pierden las
+   claves. Si el panel ya manda la cabecera, volver atrás también en Vercel, y antes: sin
+   este backend, CORS la rechaza y no se pueden crear inspecciones.
 4. Render guarda un número limitado de artefactos según el plan del workspace: solo se puede
    volver a deploys recientes.
 
