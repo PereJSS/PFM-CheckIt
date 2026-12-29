@@ -28,8 +28,14 @@ def process_logo(upload):
     data = upload.read()
     if is_unsafe_jpeg(data):
         raise InvalidLogo(NOT_AN_IMAGE)
+    # Hasta el final: al reducirlo y al guardarlo, el original sigue en memoria
+    with decode_lock:
+        return _process(data)
+
+
+def _process(data):
     try:
-        with decode_lock, Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as original:
+        with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as original:
             if original.width * original.height > MAX_LOGO_PIXELS:
                 raise InvalidLogo('El logotipo tiene demasiados píxeles: redúcelo antes de subirlo.')
             # MPO: un JPEG de móvil con otra imagen dentro; se usa la primera

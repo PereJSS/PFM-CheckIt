@@ -201,7 +201,8 @@ if AWS_STORAGE_BUCKET_NAME:
             # Por defecto, cada archivo leído se queda entero en memoria y cada subida tiene varios
             # trozos a la vez: con un acta de 86 MB, unos 100 MB más en una instancia de 512
             'max_memory_size': 5 * 1024 * 1024,
-            'transfer_config': TransferConfig(use_threads=False),
+            # Sin repetir la descarga: ya se reintenta cada petición, y eran 5 veces más de espera
+            'transfer_config': TransferConfig(use_threads=False, num_download_attempts=1),
         },
     }
 # Los tests no escriben en media/ ni necesitan red

@@ -14,7 +14,7 @@ django.setup()
 from django.core.files.storage import default_storage as s
 print(json.dumps([type(s._wrapped).__name__ if s.bucket_name else '', s.max_memory_size, s.transfer_config.use_threads,
     s.connection.meta.client.meta.config.connect_timeout, s.connection.meta.client.meta.config.read_timeout,
-    s.connection.meta.client.meta.config.retries, s.url('foto.jpg')]))
+    s.connection.meta.client.meta.config.retries, s.transfer_config.num_download_attempts, s.url('foto.jpg')]))
 """
 
 
@@ -40,7 +40,7 @@ class S3SettingsTest(SimpleTestCase):
         self.assertFalse(threads)
 
     def test_a_silent_bucket_does_not_hold_the_request_for_minutes(self):
-        *_, connect, read, retries, url = self._settings()
-        # Los de la librería: 60 s cada uno y 5 intentos
-        self.assertLessEqual((connect + read) * retries['total_max_attempts'], 60)
+        *_, connect, read, retries, downloads, url = self._settings()
+        # Los de la librería: 60 s cada uno y 5 intentos, que al descargar se repiten otras 5 veces
+        self.assertLessEqual((connect + read) * retries['total_max_attempts'] * downloads, 60)
         self.assertIn('X-Amz-Algorithm=AWS4-HMAC-SHA256', url)  # la firma que admite R2

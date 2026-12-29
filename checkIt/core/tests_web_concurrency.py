@@ -51,8 +51,9 @@ class StartCommandTest(SimpleTestCase):
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
-        # Sin las variables que cambiarían el comando
-        env = {k: v for k, v in os.environ.items() if k not in ('WEB_CONCURRENCY', 'GUNICORN_CMD_ARGS', 'MALLOC_ARENA_MAX')}
+        # Sin las variables que cambiarían el comando, salvo la que Render puede fijar
+        env = {k: v for k, v in os.environ.items() if k not in ('GUNICORN_CMD_ARGS', 'MALLOC_ARENA_MAX')}
+        env['WEB_CONCURRENCY'] = '3'
         web = subprocess.Popen(
             [*shlex.split(command), '--bind', f'127.0.0.1:{port}'], cwd=folder, env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -80,20 +81,27 @@ class StartCommandTest(SimpleTestCase):
         self.assertEqual(slow, [b'a tiempo'])
         # Con una sola, los hilos no gastan más memoria que antes
         self.assertEqual(arenas, b'1')
+        # Los candados de las fotos y del login solo valen dentro de un proceso
+        workers = Path(f'/proc/{web.pid}/task/{web.pid}/children')
+        if workers.exists():
+            self.assertEqual(len(workers.read_text().split()), 1)
 
 
 class OnePhotoAtATimeTest(SimpleTestCase):
     """Decodificar una foto puede pedir 150 MB: cuatro a la vez no caben en la instancia."""
 
-    def _most_at_once(self, decode, module):
-        running, most, real = [], [], module.Image.open
+    def _most_at_once(self, decode, owner, name):
+        """Cuántos hilos coinciden dentro de `owner.name`."""
+        running, most, real = [], [], getattr(owner, name)
 
-        def slow_open(*args, **kwargs):
+        def slow(*args, **kwargs):
             running.append(1)
             most.append(len(running))
             time.sleep(0.1)
-            running.pop()
-            return real(*args, **kwargs)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                running.pop()
 
         errors = []
 
@@ -103,7 +111,7 @@ class OnePhotoAtATimeTest(SimpleTestCase):
             except Exception as exc:
                 errors.append(exc)
 
-        with patch.object(module.Image, 'open', slow_open):
+        with patch.object(owner, name, slow):
             threads = [threading.Thread(target=run) for _ in range(4)]
             for thread in threads:
                 thread.start()
@@ -114,13 +122,16 @@ class OnePhotoAtATimeTest(SimpleTestCase):
 
     def test_photos_wait_for_each_other(self):
         data = jpeg_with_repeated_scans(1)
-        self.assertEqual(self._most_at_once(lambda: images.load_photo(data), images), 1)
+        self.assertEqual(self._most_at_once(lambda: images.load_photo(data), images.Image, 'open'), 1)
 
     def test_logos_wait_too(self):
+        # Hasta el final: al reducirlo y al guardarlo, el original sigue en memoria
         data = jpeg_with_repeated_scans(1)
-        self.assertEqual(
-            self._most_at_once(lambda: branding.process_logo(SimpleUploadedFile('l.jpg', data)), branding), 1,
-        )
+        for owner, name in ((branding.Image, 'open'), (branding.Image.Image, 'thumbnail'), (branding, '_encode')):
+            with self.subTest(step=name):
+                self.assertEqual(self._most_at_once(
+                    lambda: branding.process_logo(SimpleUploadedFile('l.jpg', data)), owner, name,
+                ), 1)
 
     def test_a_broken_photo_does_not_block_the_next_one(self):
         with self.assertRaises(images.InvalidPhoto):

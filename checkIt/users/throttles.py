@@ -1,13 +1,29 @@
 import hashlib
 import math
+import threading
 import unicodedata
 from functools import wraps
 
 from django.http import HttpResponse
-from rest_framework.throttling import SimpleRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
+
+_count_lock = threading.Lock()
 
 
-class LoginUsuarioThrottle(SimpleRateThrottle):
+class _CountsOneByOne:
+    """DRF lee el contador y luego lo guarda: con la web en hilos, varios intentos enviados a la
+    vez leían el mismo valor y pasaban todos. Vale porque la web es un solo proceso (start.sh)."""
+
+    def allow_request(self, request, view):
+        with _count_lock:
+            return super().allow_request(request, view)
+
+
+class AuthScopedThrottle(_CountsOneByOne, ScopedRateThrottle):
+    """El límite por `throttle_scope` de las vistas de acceso."""
+
+
+class LoginUsuarioThrottle(_CountsOneByOne, SimpleRateThrottle):
     """
     Límite de intentos de login por username, independiente de la IP: frena la
     fuerza bruta contra una cuenta aunque el atacante rote de IP.
@@ -34,7 +50,7 @@ class _LoginAdminUsuarioThrottle(LoginUsuarioThrottle):
         return request.POST.get('username')
 
 
-class _LoginAdminIpThrottle(SimpleRateThrottle):
+class _LoginAdminIpThrottle(_CountsOneByOne, SimpleRateThrottle):
     # Mismo scope y misma clave que el login de la API: comparten contador. Siempre por IP,
     # también con otra sesión abierta (DRF contaría entonces por usuario)
     scope = 'auth_login'
