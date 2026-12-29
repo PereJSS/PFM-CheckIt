@@ -136,7 +136,7 @@ Frontend disponible en:
 
 Tests (Vitest + Testing Library): `npm test`. Los vectores de `src/utils/__tests__/vectores_verificacion.json` salen del `merkle.py` real y `VectoresDelFrontendTest` los revalida en el backend.
 
-Recorrido completo en un navegador (Playwright): `npm run test:e2e`. Crea una inspección, la hace un operario con el móvil, descarga el acta firmada y verifica la foto en `/verificar`. Arranca solo la app compilada, con la CSP de producción, y un Django con base de datos, fotos, certificados y sello de tiempo temporales: no usa `db.sqlite3` ni sale a la red. La primera vez hace falta el navegador: `npx playwright install chromium-headless-shell`. Usa el Python de `.venv`, u otro con `E2E_PYTHON`. Aún no está en el CI.
+Recorrido completo en un navegador (Playwright): `npm run test:e2e`. Crea una inspección, la hace un operario con el móvil, descarga el acta firmada y verifica la foto en `/verificar`. Arranca solo la app compilada, con la CSP de producción, y un Django con base de datos, fotos, certificados y sello de tiempo temporales: no usa `db.sqlite3` ni sale a la red. La primera vez hace falta el navegador: `npx playwright install chromium-headless-shell`. Usa el Python de `.venv`, u otro con `E2E_PYTHON`.
 
 Vite proxifica automáticamente /api hacia http://localhost:8000 en desarrollo.
 
@@ -673,3 +673,4 @@ GitHub Actions (`.github/workflows/ci.yml`) se ejecuta en cada push y pull reque
 - **Backend**: Python 3.10 y 3.13 (3.10 es el mínimo por `psycopg[binary]==3.3.4`), instala `checkIt/requirements.txt`, ejecuta `makemigrations --check --dry-run` y `manage.py test` (SQLite; Celery y TSA mockeados).
 - **Backend** también valida el esquema OpenAPI (`spectacular --validate --fail-on-warn`).
 - **Frontend**: Node 20, `npm ci`, `npm run lint -- --max-warnings 0`, `npm run build` y `npm test` (Vitest). El lockfile se regenera con `npx npm@10.8.2 install --package-lock-only` para que siga siendo compatible con el npm de Node 20.
+- **Recorrido completo**: `npm run test:e2e` (Playwright), con Python 3.11 y Node 20. Si falla, la traza queda 7 días como artefacto `e2e-traza`.
