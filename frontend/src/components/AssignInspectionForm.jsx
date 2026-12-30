@@ -8,6 +8,9 @@ import { CampoFormulario, ErrorGeneral } from "./CampoFormulario";
 const describeInspection = (i) =>
   [`#${i.id}`, new Date(i.fecha_creacion).toLocaleDateString("es-ES"), kindLabel(i.kind)].filter(Boolean).join(" · ");
 
+// Con getRandomValues y no randomUUID, que no existe si se abre por http desde otro equipo de la red
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 // Alta de una inspección o, con `inspection`, edición de una abierta: operario, tipo y referencia.
 // `inspections` es null mientras no haya cargado el listado. Al cambiar de inspección, montar otro (key).
 // - onSaved(respuesta, abierto): `abierto` es false si el formulario ya no estaba al llegar la respuesta;
@@ -49,6 +52,11 @@ export default function AssignInspectionForm({
       mounted.current = false;
     };
   }, []);
+
+  // Una por apertura: si la respuesta se pierde, reintentar devuelve la ya creada en vez de crear otra
+  const [idempotencyKey, setIdempotencyKey] = useState(newKey);
+  // Alta enviada que no se sabe si llegó: { form, choice, payload }
+  const unconfirmed = useRef(null);
 
   const isCheckOut = form.kind === CHECK_OUT;
   const candidates = baselineCandidates(inspections ?? [], form.propiedad, inspection?.id);
@@ -107,17 +115,24 @@ export default function AssignInspectionForm({
     const problems = validate();
     if (Object.keys(problems).length) return mostrarErrores(problems);
     limpiarErrores();
-    const payload = buildPayload();
+    // Si el usuario no ha cambiado nada, el reintento manda lo mismo aunque el listado haya cargado
+    // entretanto: con otros datos, la clave daría 409 en vez de la inspección ya creada
+    const last = unconfirmed.current;
+    const payload = last && last.form === form && last.choice === choice ? last.payload : buildPayload();
     if (Object.keys(payload).length === 0) return onSaved(null, true);
     setSaving(true);
     let res;
     try {
       res = inspection
         ? await api.patch(`/inspecciones/${inspection.id}/`, payload)
-        : await api.post("/inspecciones/", payload);
+        : await api.post("/inspecciones/", payload, { headers: { "Idempotency-Key": idempotencyKey } });
     } catch (err) {
       if (!mounted.current) return onRejected(erroresDelServidor(err, []).general);
       setSaving(false);
+      const status = err.response?.status;
+      unconfirmed.current = !inspection && (!status || status >= 500) ? { form, choice, payload } : null;
+      // La clave ya está gastada con otros datos: con ella, todo intento posterior daría 409
+      if (status === 409) setIdempotencyKey(newKey());
       // Solo los campos a la vista: el motivo de uno oculto sale en el aviso general
       const visible = ["operario", "kind", !inspection && "propiedad", isCheckOut && "baseline"].filter(Boolean);
       mostrarErrores(erroresDelServidor(err, visible));
