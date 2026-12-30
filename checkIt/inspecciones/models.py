@@ -305,7 +305,7 @@ class PuntoInspeccion(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['estancia', 'orden'], name='punto_inspeccion_orden_unico'),
             models.CheckConstraint(
-                check=models.Q(resultado__isnull=True) | models.Q(resultado__in=['OK', 'DANO', 'NO_APLICA']),
+                condition=models.Q(resultado__isnull=True) | models.Q(resultado__in=['OK', 'DANO', 'NO_APLICA']),
                 name='punto_resultado_valido',
             ),
         ]

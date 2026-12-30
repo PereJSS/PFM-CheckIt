@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
 from core.testing import limitar
 
@@ -143,9 +143,8 @@ class SimultaneousAttemptsTest(SimpleTestCase):
     def _allowed(self, throttle_class):
         cache.clear()
         self.addCleanup(cache.clear)
-        request = type('Request', (), {
-            'data': {'username': 'su'}, 'META': {'REMOTE_ADDR': '1.1.1.1'}, 'user': None,
-        })()
+        request = RequestFactory().post('/', REMOTE_ADDR='1.1.1.1')
+        request.data, request.user = {'username': 'su'}, None
         view = type('View', (), {'throttle_scope': 'auth_login'})()
         allowed, real_get = [], cache.get
 

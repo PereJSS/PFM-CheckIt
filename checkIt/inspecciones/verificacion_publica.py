@@ -65,8 +65,8 @@ MAX_CUERPO = 512
 
 
 class CuerpoAcotadoParser(JSONParser):
-    """DRF lee el JSON entero, sin el límite de Django y con recursión: una consulta mide
-    unos 160 bytes, y en este tope no cabe un anidamiento que agote la pila."""
+    """DRF admite cuerpos de hasta 2,5 MB (el límite de Django) y los lee con recursión: una
+    consulta mide unos 160 bytes, y en este tope no cabe un anidamiento que agote la pila."""
 
     def parse(self, stream, media_type=None, parser_context=None):
         cuerpo = stream.read(MAX_CUERPO + 1)

@@ -19,7 +19,7 @@ Cuando una inspección se completa, el backend puede generar un informe PDF firm
 
 | Capa                | Tecnología                                   |
 | ------------------- | -------------------------------------------- |
-| Backend             | Django 4.2, Django REST Framework, SimpleJWT |
+| Backend             | Django 5.2, Django REST Framework, SimpleJWT |
 | Frontend            | React 19, Vite, Tailwind CSS v4              |
 | Persistencia        | SQLite (local), PostgreSQL (producción)      |
 | Firma PDF           | ReportLab, pyHanko                           |

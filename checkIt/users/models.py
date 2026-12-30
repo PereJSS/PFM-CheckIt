@@ -33,7 +33,7 @@ class User(AbstractUser):
             # Regla de una fila: la BD la garantiza también ante un update() en la Shell. Que el
             # apuntado sea un administrador compara dos filas: solo lo comprueba clean()
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(administrador__isnull=True)
                     | (models.Q(role='OPERARIO') & ~models.Q(administrador=models.F('id')))
                 ),

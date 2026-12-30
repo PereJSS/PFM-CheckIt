@@ -19,6 +19,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='user',
-            constraint=models.CheckConstraint(check=models.Q(('administrador__isnull', True), models.Q(('role', 'OPERARIO'), models.Q(('administrador', models.F('id')), _negated=True)), _connector='OR'), name='users_administrador_solo_en_operarios'),
+            constraint=models.CheckConstraint(condition=models.Q(('administrador__isnull', True), models.Q(('role', 'OPERARIO'), models.Q(('administrador', models.F('id')), _negated=True)), _connector='OR'), name='users_administrador_solo_en_operarios'),
         ),
     ]
