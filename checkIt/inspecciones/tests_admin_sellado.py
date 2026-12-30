@@ -9,7 +9,9 @@ from unittest.mock import patch
 from django.contrib import admin
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
+from django.db import connection, transaction
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from propiedades.models import Propiedad
@@ -17,6 +19,7 @@ from users.models import User
 
 from propiedades.models import PlantillaChecklist
 
+from .admin import EvidenciaAdmin
 from .models import ChecklistInspeccion, Evidencia, Inspeccion, PuntoInspeccion
 from .services.checklist import instanciar_checklist
 from .tests import _make_image
@@ -52,6 +55,13 @@ class AdminSelladoTest(TestCase):
         self.assertEqual(respuesta.status_code, 403)
         self.sellada.refresh_from_db()
         self.assertEqual(self.sellada.estancia, 'Cocina')
+
+    def test_moving_a_photo_locks_both_inspections_in_a_fixed_order(self):
+        # Dos cambios cruzados (de A a B y de B a A) se quedarían esperando el uno al otro
+        with CaptureQueriesContext(connection) as queries, transaction.atomic():
+            EvidenciaAdmin._bloquear_abiertas(self.abierta.pk)
+        locking = next(q['sql'] for q in queries if q['sql'].startswith('SELECT'))
+        self.assertIn('ORDER BY "inspecciones_inspeccion"."id" ASC', locking)
 
     def test_no_se_puede_borrar(self):
         respuesta = self.client.post(self._url('delete', self.sellada), {'post': 'yes'})

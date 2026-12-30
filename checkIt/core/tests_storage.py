@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from django.conf import settings
 from django.test import SimpleTestCase
@@ -12,23 +14,75 @@ _SCRIPT = """
 import json, django
 django.setup()
 from django.core.files.storage import default_storage as s
-print(json.dumps([type(s._wrapped).__name__ if s.bucket_name else '', s.max_memory_size, s.transfer_config.use_threads]))
+print(json.dumps([type(s._wrapped).__name__ if s.bucket_name else '', s.max_memory_size, s.transfer_config.use_threads,
+    s.connection.meta.client.meta.config.connect_timeout, s.connection.meta.client.meta.config.read_timeout,
+    s.connection.meta.client.meta.config.retries, s.transfer_config.num_download_attempts, s.url('foto.jpg')]))
+"""
+
+_DOWNLOAD = """
+import django
+django.setup()
+from django.core.files.storage import default_storage as s
+print(len(s.open('foto.jpg').read()))
 """
 
 
-class S3MemoryTest(SimpleTestCase):
-    def test_large_files_go_to_disk_and_upload_one_part_at_a_time(self):
+class _CutsTheFirstDownload(BaseHTTPRequestHandler):
+    """Un bucket que corta la primera descarga a los 400 bytes de 1000."""
+
+    def _headers(self):
+        self.send_response(200)
+        self.send_header('Content-Length', '1000')
+        self.send_header('ETag', '"x"')
+        self.end_headers()
+
+    do_HEAD = _headers
+
+    def do_GET(self):
+        self.server.downloads += 1
+        self._headers()
+        self.wfile.write(bytes(400 if self.server.downloads == 1 else 1000))
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+class S3SettingsTest(SimpleTestCase):
+    def _run(self, script, **changes):
         env = {
             **os.environ, 'DJANGO_SETTINGS_MODULE': 'core.settings', 'SECRET_KEY': 'test',
             'AWS_STORAGE_BUCKET_NAME': 'pruebas', 'AWS_ACCESS_KEY_ID': 'x', 'AWS_SECRET_ACCESS_KEY': 'x',
-            'SENTRY_DSN': '',
+            'SENTRY_DSN': '', **changes,
         }
-        out = subprocess.run(
-            [sys.executable, '-W', 'ignore', '-c', _SCRIPT],
+        return subprocess.run(
+            [sys.executable, '-W', 'ignore', '-c', script],
             cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=60, check=True,
-        ).stdout
-        name, in_memory, threads = json.loads(out.splitlines()[-1])
+        ).stdout.splitlines()[-1]
+
+    def _settings(self):
+        name, *values = json.loads(self._run(_SCRIPT))
         self.assertEqual(name, 'S3Storage')
+        return values
+
+    def test_large_files_go_to_disk_and_upload_one_part_at_a_time(self):
+        in_memory, threads, *_ = self._settings()
         # 0 quiere decir «sin límite»: nunca pasaría a disco
         self.assertTrue(0 < in_memory <= 5 * 1024 * 1024)
         self.assertFalse(threads)
+
+    def test_a_silent_bucket_does_not_hold_the_request_for_minutes(self):
+        *_, connect, read, retries, downloads, url = self._settings()
+        # Los de la librería: 60 s cada uno y 5 intentos, que al descargar se repiten otras 5 veces
+        self.assertLessEqual((connect + read) * retries['total_max_attempts'] * downloads, 60)
+        self.assertIn('X-Amz-Algorithm=AWS4-HMAC-SHA256', url)  # la firma que admite R2
+
+    def test_a_download_cut_halfway_is_tried_again(self):
+        # Los reintentos de cada petición acaban al llegar las cabeceras: esto es aparte
+        bucket = ThreadingHTTPServer(('127.0.0.1', 0), _CutsTheFirstDownload)
+        bucket.downloads = 0
+        threading.Thread(target=bucket.serve_forever, daemon=True).start()
+        self.addCleanup(bucket.server_close)
+        self.addCleanup(bucket.shutdown)
+        size = self._run(_DOWNLOAD, AWS_S3_ENDPOINT_URL=f'http://127.0.0.1:{bucket.server_port}')
+        self.assertEqual((size, bucket.downloads), ('1000', 2))

@@ -1,6 +1,7 @@
 """Comprobaciones de una imagen antes de decodificarla."""
 import io
 import re
+import threading
 
 from celery.exceptions import SoftTimeLimitExceeded
 from PIL import Image, ImageOps
@@ -12,6 +13,8 @@ MAX_OTHER_PIXELS = 25_000_000
 MAX_PHOTO_SIDE = 1200
 # La instancia de Render tiene 512 MB para la web y Celery
 MAX_DECODE_BYTES = 150_000_000
+# De una en una: la web atiende varias peticiones a la vez y cuatro fotos así no caben
+decode_lock = threading.Lock()
 # Lo que cabe en un JPEG normal. Muchas etiquetas pueden apuntar al mismo bloque y Pillow lo
 # copia en cada una: con 7 MB de EXIF ocupaba 800 MB
 MAX_EXIF_BYTES = 64 * 1024
@@ -105,7 +108,7 @@ def load_photo(data):
     if is_unsafe_jpeg(data):
         raise InvalidPhoto('preparada para gastar recursos')
     try:
-        with Image.open(io.BytesIO(data), formats=('JPEG', 'PNG', 'WEBP')) as original:
+        with decode_lock, Image.open(io.BytesIO(data), formats=('JPEG', 'PNG', 'WEBP')) as original:
             photo_type = TYPE_BY_FORMAT[original.format]
             limit = MAX_JPEG_PIXELS if photo_type == 'image/jpeg' else MAX_OTHER_PIXELS
             if original.width * original.height > limit:
