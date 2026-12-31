@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from botocore.exceptions import ClientError, EndpointConnectionError
 from django.core.files.base import File
-from django.core.files.storage import default_storage
+from django.core.files.storage import default_storage, storages
 from rest_framework.test import APITestCase
 
 from users.models import User
@@ -44,7 +44,7 @@ class StorageDownDownloadTest(_ConExpediente, APITestCase):
         self.public = f'/api/v1/informes/{token_pdf(self.inspeccion.pk)}/'
         self.client.force_authenticate(self.admin)
         default_storage.exists('')  # default_storage es perezoso: se fuerza a crear el storage real
-        self.storage = default_storage._wrapped
+        self.storage = storages['default']
         # Los logs no van a Sentry: sin este aviso, nadie se enteraría de una clave de R2 caducada
         patcher = patch('inspecciones.services.almacen.avisar')
         self.notify = patcher.start()

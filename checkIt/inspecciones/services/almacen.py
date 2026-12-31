@@ -55,6 +55,25 @@ def guardar_pdf(inspeccion_id, ruta_local):
     return guardado
 
 
+def store_photo(evidencia):
+    """Sube la foto de una evidencia aún sin guardar; después, save() solo escribe la fila.
+    Si el almacén falla, StorageUnavailable."""
+    try:
+        evidencia.foto.save(evidencia.foto.name, evidencia.foto.file, save=False)
+    except Exception as e:
+        report_storage_failure(e, evidencia.inspeccion_id)
+        raise StorageUnavailable from e
+
+
+def discard_photo(name):
+    """Borra una foto recién subida que ninguna evidencia usa. Si no se puede, queda huérfana
+    en el bucket y el log permite encontrarla."""
+    try:
+        default_storage.delete(name)
+    except Exception as e:
+        logger.warning('Foto descartada sin borrar del almacén: %s (%s)', name, type(e).__name__)
+
+
 def abrir_pdf(inspeccion):
     """El PDF abierto en binario, o None si no existe (p. ej. una ruta local de un disco ya borrado).
     Si el almacén falla, StorageUnavailable."""
