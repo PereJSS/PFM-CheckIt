@@ -1,5 +1,6 @@
 """Un JPEG progresivo puede repetir el último barrido miles de veces: pocos KB, minutos de CPU."""
 import io
+import time
 
 from django.test import SimpleTestCase
 from PIL import Image
@@ -29,3 +30,15 @@ class JpegScansTest(SimpleTestCase):
     def test_other_formats_are_not_counted(self):
         # En los datos de un PNG esos dos bytes salen por azar
         self.assertFalse(is_unsafe_jpeg(b'\x89PNG' + b'\xff\xda' * 500))
+
+    def test_a_run_of_ff_costs_little(self):
+        # Con 40 KB tardaba 8 s sin soltar el intérprete: la web entera esperaba
+        data = b'\xff\xd8' + b'\xff' * 40_000 + b'\x00'
+        start = time.process_time()
+        self.assertFalse(is_unsafe_jpeg(data))
+        self.assertLess(time.process_time() - start, 1)
+
+    def test_a_marker_is_found_after_any_padding(self):
+        for padding in (0, 1, 7):
+            data = b'\xff\xd8' + b'\xff' * padding + b'\xff\xda\x00\x02' * (MAX_JPEG_SCANS + 1)
+            self.assertTrue(is_unsafe_jpeg(data), padding)
