@@ -22,11 +22,13 @@ from django.conf import settings
 from PIL import Image, ImageDraw
 from users.models import User
 from propiedades.models import Propiedad
+from claims.models import Claim
 from inspecciones.models import Inspeccion, Evidencia
 
 PASSWORD = os.environ.get("DEMO_PASSWORD") or secrets.token_urlsafe(12)
 
 # ── Limpiar datos anteriores ────────────────────────────────────────────────
+Claim.objects.all().delete()  # protegen sus inspecciones
 Evidencia.objects.all().delete()
 Inspeccion.objects.all().delete()
 Propiedad.objects.all().delete()

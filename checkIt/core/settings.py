@@ -56,8 +56,7 @@ INSTALLED_APPS = [
     'propiedades',
     'inspecciones',
     'integraciones',
-    
-    
+    'claims',
 ]
 
 MIDDLEWARE = [
@@ -252,6 +251,9 @@ REST_FRAMEWORK = {
         'brand': config('BRAND_THROTTLE_RATE', default='30/min'),
         # Cada paquete lee todas las fotos del storage: cuota propia y baja
         'paquete': config('PAQUETE_THROTTLE_RATE', default='10/hour'),
+        'claims': config('CLAIMS_THROTTLE_RATE', default='120/min'),
+        # Por usuario. Subir una factura puede decodificar una imagen
+        'claim_documents': config('CLAIM_DOCUMENTS_THROTTLE_RATE', default='30/min'),
         # Por usuario. Cada subida consulta la TSA; el móvil sube de una en una y reintenta
         'evidencias': config('EVIDENCIAS_THROTTLE_RATE', default='60/min'),
         'auth_login': config('AUTH_LOGIN_THROTTLE_RATE', default='10/min'),
@@ -279,6 +281,9 @@ SPECTACULAR_SETTINGS = {
     'ENUM_NAME_OVERRIDES': {
         'EstadoEventoEnum': 'integraciones.models.WebhookEvent.Estado',
         'PdfEstadoEnum': 'inspecciones.models.Inspeccion.PdfEstado',
+        'InspectionKindEnum': 'inspecciones.models.Inspeccion.Kind',
+        'ClaimItemKindEnum': 'claims.models.ClaimItem.Kind',
+        'ClaimDocumentKindEnum': 'claims.models.ClaimDocument.Kind',
     },
 }
 
@@ -416,6 +421,12 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'integraciones.tasks.purge_pms_events',
         'schedule': 3600.0,
         'options': {'expires': 3600},
+    },
+    # Facturas borradas cuyo archivo sigue en el almacén (no respondía, o el worker murió)
+    'borrar-facturas-pendientes': {
+        'task': 'claims.tasks.delete_dropped_files',
+        'schedule': 300.0,
+        'options': {'expires': 300},
     },
     # Refresh tokens caducados (registrados y anulados): ya no sirven y la tabla crecería sin fin
     'purgar-tokens-caducados': {

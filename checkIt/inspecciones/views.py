@@ -40,7 +40,7 @@ from propiedades.models import PlantillaChecklist
 from django.http import HttpResponse
 from django.db import IntegrityError, transaction
 from django.conf import settings
-from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, ProtectedError, Q, QuerySet, Subquery
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from typing import cast
@@ -624,6 +624,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
 
     @extend_schema(responses={
         204: None,
+        409: OpenApiResponse(description='Tiene reclamaciones: hay que borrarlas antes'),
         503: OpenApiResponse(
             description='Un envío de webhooks en curso la tiene bloqueada: no se borra nada; reintentar tras Retry-After.',
         ),
@@ -636,7 +637,15 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             and getattr(inspeccion.propiedad.owner, 'pk', None) == usuario.pk
         ):
             return Response({"error": "Solo el administrador propietario puede eliminar inspecciones."}, status=status.HTTP_403_FORBIDDEN)
-        return super().destroy(request, *args, **kwargs)
+        try:
+            with transaction.atomic():
+                # Quien abre una reclamación la bloquea: se espera y se ve, en vez de chocar al confirmar
+                Inspeccion.objects.select_for_update().filter(pk=inspeccion.pk).first()
+                return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {"error": "La inspección tiene reclamaciones: bórralas antes."}, status=status.HTTP_409_CONFLICT,
+            )
 
     @extend_schema(
         summary='Descargar el PDF firmado (lo genera en segundo plano si no está listo)',

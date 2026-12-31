@@ -2,7 +2,7 @@ import logging
 import re
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, ProtectedError
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view, inline_serializer
@@ -46,6 +46,24 @@ class PropiedadViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         self._guardar(serializer)
+
+    @extend_schema(responses={
+        204: None,
+        409: OpenApiResponse(description='Alguna de sus inspecciones tiene reclamaciones: hay que borrarlas antes'),
+    })
+    def destroy(self, request, *args, **kwargs):
+        propiedad = self.get_object()
+        try:
+            with transaction.atomic():
+                # Quien abre una reclamación bloquea la inspección: se espera y se ve, en vez de
+                # chocar al confirmar
+                list(propiedad.inspecciones.select_for_update().order_by('pk').values_list('pk'))
+                return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {"error": "La propiedad tiene inspecciones con reclamaciones: bórralas antes."},
+                status=status.HTTP_409_CONFLICT,
+            )
 
 
 logger = logging.getLogger(__name__)
