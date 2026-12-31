@@ -123,6 +123,54 @@ describe("AssignInspectionForm: alta", () => {
     expect(select("Comparar con").value).toBe("9");
   });
 
+  it("tampoco si el tipo se eligió antes de que cargara el listado", async () => {
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    update({ inspections: LIST });
+    expect(select("Comparar con").value).toBe("9");
+    expect(screen.getByText(/^Propuesta/)).toBeTruthy();
+
+    update({ inspections: [...LIST, { ...DONE, id: 20 }] });
+    expect(select("Comparar con").value).toBe("9");
+    await save(user);
+    expect(api.post.mock.calls[0][1]).toMatchObject({ baseline: 9 });
+  });
+
+  it("al cambiar de propiedad propone con el listado de ahora, no con el primero", async () => {
+    const { user, update } = setup();
+    await fill(user, "CHECK_OUT");
+    update({ inspections: [...LIST, { ...DONE, id: 21, propiedad: 2 }] });
+    await user.selectOptions(select("Propiedad"), "2");
+    expect(select("Comparar con").value).toBe("21");
+  });
+
+  it("si no había ninguna completada, una nueva se ofrece pero no se presenta como propuesta", async () => {
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    update({ inspections: [] });
+    update({ inspections: LIST });
+    expect(select("Comparar con").value).toBe("");
+    expect(optionsOf("Comparar con")).toHaveLength(3);
+    expect(screen.queryByText(/^Propuesta/)).toBeNull();
+  });
+
+  it("si la propiedad cambia antes de cargar el listado, propone la de la segunda", async () => {
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    await user.selectOptions(select("Propiedad"), "2");
+    update({ inspections: LIST });
+    expect(select("Comparar con").value).toBe("11");
+  });
+
+  it("y si esa propuesta deja de valer, sigue a la vista", async () => {
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    update({ inspections: LIST });
+    update({ inspections: LIST.filter((i) => i.id !== 9) });
+    expect(select("Comparar con").value).toBe("9");
+    expect(optionsOf("Comparar con")).toContain("#9 · ya no está disponible");
+  });
+
   it("si la elegida deja de valer, no la cambia por otra sin decirlo", async () => {
     const { user, update } = setup();
     await fill(user, "CHECK_OUT");
