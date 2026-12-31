@@ -635,7 +635,7 @@ Si Sentry no arranca (DSN mal escrito, opción que cambie con el SDK), la aplica
 
 La tabla de inspecciones se actualiza sin recargar toda la página:
 
-- Polling automático cada ~15 segundos.
+- Refresco automático cada ~15 segundos (entre 12 y 18, al azar), contados desde que acaba el anterior. Con la pestaña oculta se detiene.
 - Refresco al volver el foco a la pestaña.
 - Refresco cuando la pestaña pasa a estado visible.
 

@@ -13,6 +13,7 @@ import ScrollArea from "../components/ScrollArea";
 import { useErroresFormulario } from "../hooks/useErroresFormulario";
 import { erroresDelServidor, validarOperario, validarPropiedad } from "../services/validacionFormularios";
 import { useTituloPagina } from "../hooks/useTituloPagina";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 
 // Texto para un rechazo de la API: el motivo si es un 4xx; si no (5xx, sin red), genérico
 const errorDeAccion = (prefijo, err) => {
@@ -108,6 +109,9 @@ const OP_EMPTY = {
 };
 
 const LOAD_ERROR = "No se pudieron cargar las inspecciones.";
+const REFRESH_INTERVAL_MS = 15000;
+// Sin tope, una petición que nunca contesta dejaría la tabla sin refrescar
+const REFRESH_TIMEOUT_MS = 30000;
 
 // Módulos del panel: la pestaña de navegación y el título de la página
 const PESTANAS = [
@@ -149,12 +153,36 @@ export default function AdminPage() {
   const [inspections, setInspections] = useState([]);
   const [error, setError] = useState(null);
   const [inspectionsLoaded, setInspectionsLoaded] = useState(false);
-  const showInspections = useCallback((res) => {
-    setInspections(res.data);
-    setInspectionsLoaded(true);
-    // Solo el aviso de la carga: los de otras acciones siguen a la vista
-    setError((current) => (current === LOAD_ERROR ? null : current));
+  // Las respuestas pueden llegar desordenadas: solo vale la de una petición posterior a lo que
+  // ya se ve. `shown` es la última petición pintada, o la última enviada antes de un cambio
+  const listing = useRef({ sent: 0, shown: 0 });
+  const requestInspections = useCallback((config) => {
+    const order = ++listing.current.sent;
+    const outdated = () => order <= listing.current.shown;
+    return api.get("/inspecciones/", config).then(
+      (res) => {
+        if (outdated()) return;
+        listing.current.shown = order;
+        setInspections(res.data);
+        setInspectionsLoaded(true);
+        // Solo el aviso de la carga: los de otras acciones siguen a la vista
+        setError((current) => (current === LOAD_ERROR ? null : current));
+      },
+      (err) => {
+        if (!outdated()) throw err;
+      },
+    );
   }, []);
+  const cargarInspecciones = useCallback(
+    () => requestInspections().catch(() => setError(LOAD_ERROR)),
+    [requestInspections],
+  );
+  // Ve estados y PDF nuevos sin recargar la página. Si falla, no avisa: lo intentará otra vez
+  const refreshInspections = useCallback(
+    () => requestInspections({ timeout: REFRESH_TIMEOUT_MS }),
+    [requestInspections],
+  );
+  useAutoRefresh(refreshInspections, REFRESH_INTERVAL_MS);
   const [propiedades, setPropiedades] = useState([]);
   const [operarios, setOperarios] = useState([]);
   // Plantillas de checklist (#19): para elegir en la propiedad y aplicar a inspecciones
@@ -245,26 +273,19 @@ export default function AdminPage() {
 
   // Carga inicial de todas las entidades necesarias para el dashboard.
   const loadAll = useCallback(() => {
-    api
-      .get("/inspecciones/")
-      .then(showInspections)
-      .catch(() => setError(LOAD_ERROR));
+    cargarInspecciones();
     cargarPropiedades();
     cargarOperarios();
     cargarPlantillas();
-  }, [showInspections, cargarPlantillas, cargarPropiedades, cargarOperarios]);
-
-  const cargarInspecciones = () =>
-    api
-      .get("/inspecciones/")
-      .then(showInspections)
-      .catch(() => setError(LOAD_ERROR));
+  }, [cargarInspecciones, cargarPlantillas, cargarPropiedades, cargarOperarios]);
 
   // Copia la plantilla de su propiedad (o la por defecto) a una inspección abierta sin checklist
   const handleAplicarChecklist = async (id) => {
     setError(null);
     try {
       await aplicarChecklist(id);
+      // Lo que se pidió antes de aplicarlo ya no vale
+      listing.current.shown = listing.current.sent;
       cargarInspecciones();
     } catch (err) {
       const status = err?.response?.status;
@@ -280,33 +301,6 @@ export default function AdminPage() {
     // Primera hidratación de datos al montar la pantalla.
     loadAll();
   }, [loadAll]);
-
-  useEffect(() => {
-    // Refresca automáticamente para ver estados/PDF nuevos sin recargar.
-    const refreshInspections = () => {
-      api
-        .get("/inspecciones/")
-        .then(showInspections)
-        .catch(() => {});
-    };
-
-    const intervalId = window.setInterval(refreshInspections, 15000);
-    const onFocus = () => refreshInspections();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        refreshInspections();
-      }
-    };
-
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [showInspections]);
 
   // ── Handlers inspecciones ─────────────────────────────────────────────────
   // Extrae nombre de archivo desde Content-Disposition (incluyendo UTF-8).
@@ -418,7 +412,9 @@ export default function AdminPage() {
       setSavedNotice("Inspección creada.");
     } else {
       setSavedNotice(`Inspección #${formTarget.id} guardada.`);
-      // Sin esperar a la recarga: reabrirla antes partiría de los datos viejos
+      // Sin esperar a la recarga: reabrirla antes partiría de los datos viejos. Lo que se pidió
+      // antes de guardar tampoco vale ya
+      listing.current.shown = listing.current.sent;
       setInspections((list) => list.map((i) => (i.id === formTarget.id ? { ...i, ...saved } : i)));
     }
     cargarInspecciones();

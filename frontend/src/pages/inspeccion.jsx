@@ -24,6 +24,7 @@ import {
 } from "../services/formularioEvidencia";
 import KindBadge from "../components/KindBadge";
 import { horaDeArchivo } from "../utils/hora";
+import { withJitter } from "../utils/jitter";
 
 // Diccionarios para mostrar estado con etiqueta legible y estilo visual consistente.
 const ESTADO_BADGE = {
@@ -245,7 +246,7 @@ export default function InspectionPage() {
           partes.push(`${n === 1 ? "1 foto pendiente de subir" : `${n} fotos pendientes de subir`}: se volverá a intentar.`);
           reintento.current = setTimeout(() => {
             if (navigator.onLine) sincronizarFotos();
-          }, REINTENTO_MS);
+          }, withJitter(REINTENTO_MS));
         }
         if (partes.length > 0) {
           setSyncInfo(partes.join(" "));
