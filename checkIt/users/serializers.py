@@ -104,8 +104,7 @@ class LoginSerializer(TokenObtainPairSerializer):
         return token
 
 
-# Refresco con rotación. SimpleJWT 5.3 refresca sin mirar al usuario (un operario dado de baja
-# seguiría obteniendo tokens) y, con dos refrescos simultáneos del mismo token, ambos pasan
+# Refresco con rotación. Con el de SimpleJWT (5.5), dos refrescos simultáneos del mismo token pasan
 # la lista negra antes de que ninguno lo anote y ambos reciben un refresh válido. Aquí el
 # alta en la lista negra decide: solo quien la crea recibe tokens nuevos.
 # Mismo nombre en OpenAPI que el original

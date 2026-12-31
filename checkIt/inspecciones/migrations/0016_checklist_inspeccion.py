@@ -64,7 +64,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='puntoinspeccion',
-            constraint=models.CheckConstraint(check=models.Q(('resultado__isnull', True), ('resultado__in', ['OK', 'DANO', 'NO_APLICA']), _connector='OR'), name='punto_resultado_valido'),
+            constraint=models.CheckConstraint(condition=models.Q(('resultado__isnull', True), ('resultado__in', ['OK', 'DANO', 'NO_APLICA']), _connector='OR'), name='punto_resultado_valido'),
         ),
         migrations.AddConstraint(
             model_name='estanciainspeccion',
