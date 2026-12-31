@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -474,5 +474,106 @@ describe("AdminPage: entrada y salida", () => {
     await userEvent.click((await fila(8)).getByRole("button", { name: "Editar la inspección 8" }));
     expect(screen.getByRole("heading", { name: /^Editar la inspección #8/ })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Tipo" }).value).toBe("");
+  });
+});
+
+describe("AdminPage: respuestas del listado fuera de orden", () => {
+  // Cada petición del listado queda en espera hasta que el test la contesta
+  const holdListings = () => {
+    const pending = [];
+    api.get.mockImplementation((url) =>
+      url === "/inspecciones/"
+        ? new Promise((resolve, reject) => pending.push({ answer: (data) => resolve({ data }), fail: reject }))
+        : Promise.resolve({ data: { ...RUTAS, "/usuarios/operarios/": [{ id: 5, nombre: "Ana" }] }[url] ?? [] }),
+    );
+    return pending;
+  };
+  const settle = () => act(async () => {});
+  const focusWindow = () => window.dispatchEvent(new Event("focus"));
+
+  it("una respuesta antigua no pisa a otra más nueva", async () => {
+    const pending = holdListings();
+    render(<AdminPage />);
+    focusWindow();
+    expect(pending).toHaveLength(2);
+    pending[1].answer([{ ...CON, estado: "COMPLETADA" }]);
+    expect(await screen.findByText("Completada")).toBeTruthy();
+    pending[0].answer([CON]);
+    await settle();
+    expect(screen.queryByText("Completada")).toBeTruthy();
+  });
+
+  it("el fallo de una petición antigua no avisa si ya llegó otra más nueva", async () => {
+    const pending = holdListings();
+    render(<AdminPage />);
+    focusWindow();
+    pending[1].answer([CON]);
+    expect(await screen.findByText("#7")).toBeTruthy();
+    pending[0].fail(new Error("x"));
+    await settle();
+    expect(screen.queryByText("No se pudieron cargar las inspecciones.")).toBeNull();
+  });
+
+  it("si la más nueva falla, vale la anterior", async () => {
+    const pending = holdListings();
+    render(<AdminPage />);
+    focusWindow();
+    pending[1].fail(new Error("x"));
+    await settle();
+    pending[0].answer([CON]);
+    expect(await screen.findByText("#7")).toBeTruthy();
+  });
+
+  it("lo pedido antes de guardar no deshace lo guardado", async () => {
+    const pending = holdListings();
+    api.patch.mockResolvedValue({ data: { ...CON, operario: 5, operario_nombre: "Ana" } });
+    render(<AdminPage />);
+    pending[0].answer([CON]);
+    await userEvent.click(await screen.findByRole("button", { name: /^Editar la inspección 7/ }));
+    await userEvent.selectOptions(await screen.findByLabelText("Operario"), "5");
+    focusWindow(); // sale antes de guardar y contesta después
+    await userEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    const row = (await screen.findByText("#7")).closest("tr");
+    expect(await within(row).findByText("Ana")).toBeTruthy();
+    pending[1].answer([CON]);
+    await settle();
+    expect(within(screen.getByText("#7").closest("tr")).queryByText("Ana")).toBeTruthy();
+  });
+
+  it("lo pedido antes de aplicar el checklist no lo quita de la fila", async () => {
+    const pending = holdListings();
+    render(<AdminPage />);
+    pending[0].answer([SIN]);
+    const button = await screen.findByRole("button", { name: /^Aplicar checklist/ });
+    focusWindow(); // sale antes de aplicar y contesta después
+    await userEvent.click(button);
+    await waitFor(() => expect(pending).toHaveLength(3));
+    pending[2].fail(new Error("x"));
+    expect(await screen.findByText("No se pudieron cargar las inspecciones.")).toBeTruthy();
+    pending[1].answer([SIN]);
+    await settle();
+    // Sigue el aviso: lo que se ve no está al día
+    expect(screen.queryByText("No se pudieron cargar las inspecciones.")).toBeTruthy();
+  });
+
+  it("si falla el refresco automático, no avisa", async () => {
+    const pending = holdListings();
+    render(<AdminPage />);
+    pending[0].answer([CON]);
+    await screen.findByText("#7");
+    focusWindow();
+    expect(pending).toHaveLength(2);
+    pending[1].fail(new Error("x"));
+    await settle();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("#7")).toBeTruthy();
+  });
+
+  it("el refresco automático tiene plazo: una petición colgada no lo detiene", async () => {
+    render(<AdminPage />);
+    await screen.findByText("#7");
+    api.get.mockClear();
+    focusWindow();
+    expect(api.get).toHaveBeenCalledWith("/inspecciones/", { timeout: 30000 });
   });
 });

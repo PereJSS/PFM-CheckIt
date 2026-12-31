@@ -132,16 +132,24 @@ describe("InspectionPage: resultado de cada tanda de subida", () => {
     expect(screen.getByText(/No se pudieron subir todas las fotos guardadas/)).toBeTruthy();
   });
 
-  it("si quedan fotos sin subir, lo vuelve a intentar al rato", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  // 30 s con una variación al azar del 20 %, para que no reintenten todos los móviles a la vez
+  it.each([
+    [0, 24000],
+    [0.999999, 36000],
+  ])("si quedan fotos sin subir, lo vuelve a intentar al rato (azar %d)", async (chance, delay) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(chance);
     try {
       offline.syncPendingEvidences.mockResolvedValueOnce({ ...sinNada, total: 1, failedCount: 1 });
       render(<InspectionPage />);
-      await vi.waitFor(() => expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(1));
-      expect(await screen.findByText(/1 foto pendiente de subir/)).toBeTruthy();
-      await vi.advanceTimersByTimeAsync(31000);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText(/1 foto pendiente de subir/)).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
       expect(offline.syncPendingEvidences).toHaveBeenCalledTimes(2);
     } finally {
+      random.mockRestore();
       vi.useRealTimers();
     }
   });
