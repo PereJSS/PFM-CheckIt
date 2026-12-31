@@ -35,6 +35,10 @@ export default function AssignInspectionForm({
   const initialBaseline =
     inspection?.kind === CHECK_OUT ? { id: inspection.baseline ?? "", proposed: false } : null;
   const [choice, setChoice] = useState(initialBaseline);
+  // Lo elegido antes de cargar el listado (choice null) se propone con el primero que llegue. No se
+  // guarda en `choice`: el reintento de un alta sin confirmar la vería cambiada y mandaría otros datos
+  const [firstInspections, setFirstInspections] = useState(inspections);
+  if (!firstInspections && inspections) setFirstInspections(inspections);
   const [saving, setSaving] = useState(false);
   const { errores, formRef, mostrarErrores, quitarError, limpiarErrores } = useErroresFormulario();
 
@@ -60,11 +64,12 @@ export default function AssignInspectionForm({
 
   const isCheckOut = form.kind === CHECK_OUT;
   const candidates = baselineCandidates(inspections ?? [], form.propiedad, inspection?.id);
-  const propose = (propiedad) =>
-    inspections
-      ? { id: baselineCandidates(inspections, propiedad, inspection?.id)[0]?.id ?? "", proposed: true }
-      : null;
-  const { id: baseline, proposed } = choice ?? { id: candidates[0]?.id ?? "", proposed: true };
+  const latestOf = (list, propiedad) => ({
+    id: baselineCandidates(list ?? [], propiedad, inspection?.id)[0]?.id ?? "",
+    proposed: true,
+  });
+  const propose = (propiedad) => (inspections ? latestOf(inspections, propiedad) : null);
+  const { id: baseline, proposed } = choice ?? latestOf(firstInspections, form.propiedad);
   // La elegida puede dejar de valer con el formulario abierto (reabierta o borrada): sigue a la
   // vista, para no cambiarla por otra sin que se note. Si se envía, el servidor dice por qué no
   const missingBaseline = baseline !== "" && !candidates.some((i) => i.id === baseline);
@@ -146,7 +151,7 @@ export default function AssignInspectionForm({
   if (!inspections) baselineHelp = "Se elegirá la última inspección completada de la propiedad.";
   else if (form.propiedad === "") baselineHelp = "Selecciona antes la propiedad.";
   else if (candidates.length === 0) baselineHelp = "La propiedad no tiene inspecciones anteriores completadas.";
-  else if (proposed) baselineHelp = "Propuesta: la última inspección completada de la propiedad.";
+  else if (proposed && baseline !== "") baselineHelp = "Propuesta: la última inspección completada de la propiedad.";
 
   return (
     <form
