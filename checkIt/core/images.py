@@ -29,8 +29,9 @@ _HEIC_BRANDS = {b'heic', b'heix', b'heim', b'heis', b'hevc', b'hevx', b'mif1', b
 _AVIF_BRANDS = {b'avif', b'avis'}
 
 
-# Un marcador JPEG: FF (con relleno FF) y un byte que no es 00, que va dentro de los datos
-_JPEG_MARKER = re.compile(rb'\xff+([\x01-\xfe])')
+# Un marcador JPEG: FF (con relleno FF) y un byte que no es 00, que va dentro de los datos. Basta el
+# último FF del relleno: con `\xff+`, una tira larga sin marcador tarda el cuadrado de su longitud
+_JPEG_MARKER = re.compile(rb'\xff([\x01-\xfe])')
 _SOS, _EOI, _APP1 = 0xDA, 0xD9, 0xE1
 _RESTARTS = range(0xD0, 0xD8)
 
