@@ -174,7 +174,8 @@ class MigracionClaveTest(TransactionTestCase):
         antes = [('inspecciones', '0010_inspeccion_clave_verificacion')]
         despues = [('inspecciones', '0012_clave_verificacion_unica')]
         executor = MigrationExecutor(connection)
-        ultima = executor.loader.graph.leaf_nodes('inspecciones')
+        # De todas las apps: deshacer una migración deshace también las de quien depende de ella
+        ultima = executor.loader.graph.leaf_nodes()
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(ultima))
         executor.migrate(antes)
         grafo = executor.loader.graph
@@ -199,7 +200,8 @@ class MigracionClaveTest(TransactionTestCase):
         # El código viejo sigue creando inspecciones sin clave mientras se despliega
         relleno = [('inspecciones', '0011_rellenar_clave_verificacion')]
         executor = MigrationExecutor(connection)
-        ultima = executor.loader.graph.leaf_nodes('inspecciones')
+        # De todas las apps: deshacer una migración deshace también las de quien depende de ella
+        ultima = executor.loader.graph.leaf_nodes()
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(ultima))
         executor.migrate(relleno)
         grafo = executor.loader.graph

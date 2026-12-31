@@ -57,4 +57,5 @@ urlpatterns = [
     path('api/v1/', include('propiedades.urls')),
     path('api/v1/', include('inspecciones.urls')),
     path('api/v1/', include('integraciones.urls')),
+    path('api/v1/', include('claims.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

@@ -118,6 +118,19 @@ def _sealed_points(manifest):
     ]
 
 
+def sealed_points(inspeccion):
+    """Los puntos del checklist que selló esta inspección, en orden. Vacío si no hay checklist
+    sellado o si el manifiesto guardado no da la raíz."""
+    manifest = inspeccion.manifiesto
+    if not inspeccion.manifiesto_raiz or not _gives_root(manifest, inspeccion.manifiesto_raiz):
+        return []
+    try:
+        return (_sealed_points(manifest) or []) if version_de(manifest) >= 2 else []
+    except (KeyError, TypeError):
+        logger.error('Checklist sellado con otra forma en la inspección %s', inspeccion.pk)
+        return []
+
+
 def _same_text(text):
     """Solo sin mayúsculas ni espacios de más, que es lo que distingue una plantilla."""
     return ' '.join(unicodedata.normalize('NFC', text).casefold().split())

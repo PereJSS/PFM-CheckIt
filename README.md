@@ -40,6 +40,7 @@ checkIt/
 │   ├── propiedades/         # CRUD de propiedades
 │   ├── inspecciones/        # inspecciones, evidencias, PDF, TSA, tasks.py
 │   ├── integraciones/       # API Keys B2B y webhooks de PMS externos
+│   ├── claims/              # Reclamaciones de daños: importes, facturas y plazos
 │   ├── certs/               # clave/certificado de firma PDF
 │   ├── media/               # ficheros subidos (excluido de git)
 │   ├── tmp/                 # PDFs generados/firmados (excluido de git)
@@ -186,6 +187,8 @@ El proyecto usa python-decouple. Variables disponibles:
 | `PAQUETE_THROTTLE_RATE` | No        | Límite de descargas del paquete probatorio por usuario (por defecto `10/hour`) |
 | `EVIDENCIAS_THROTTLE_RATE` | No     | Límite de subida de fotos por usuario (por defecto `60/min`); el móvil reintenta solo |
 | `BRAND_THROTTLE_RATE` | No          | Límite de peticiones a la marca del cliente por usuario (por defecto `30/min`) |
+| `CLAIMS_THROTTLE_RATE` | No         | Límite de peticiones a las reclamaciones por usuario (por defecto `120/min`) |
+| `CLAIM_DOCUMENTS_THROTTLE_RATE` | No | Límite de subida de facturas por usuario (por defecto `30/min`) |
 | `EVIDENCIAS_MAX_POR_INSPECCION` | No | Máximo de fotos por inspección (por defecto `300`); después, la subida responde `409` |
 | `AUTH_LOGIN_THROTTLE_RATE` | No     | Límite de login por IP (por defecto `10/min`) |
 | `AUTH_USUARIO_THROTTLE_RATE` | No   | Límite de login por username, independiente de la IP (por defecto `5/min`) |
@@ -362,6 +365,29 @@ Una plantilla es `{"estancias": [{"nombre", "puntos": [{"texto", "requiere_foto"
 - `baseline`: en una salida, el id de la inspección con la que se compara. Tiene que ser anterior, estar completada y ser de la misma propiedad, sea del tipo que sea. Al crear una salida sin mandar `baseline` se elige la última completada; con `null`, ninguna. Una inspección de otro cliente responde lo mismo que una que no existe (`400`).
 
 Con la inspección completada, `kind`, `baseline` y `propiedad` no se pueden cambiar (`409`), y una inspección que es referencia de otra no puede cambiar de propiedad. `compared_by_count` dice cuántas se comparan con ella: al borrarla, esas se quedan sin `baseline`, pero su manifiesto conserva el número y la raíz.
+
+### Reclamaciones de daños
+
+El administrador prepara la reclamación de los daños de una salida completada (ADR-009). Es una valoración suya, posterior al sello: no cambia el manifiesto, el acta ni el paquete. Todas las rutas son del admin propietario: un operario recibe `403` y otro cliente, `404`.
+
+| Método | Ruta | Descripción |
+| ------ | ---- | ----------- |
+| GET    | /claims/ | Lista con el total y sin los daños; filtro `?inspeccion=` |
+| POST   | /claims/ | Abre un borrador: `inspeccion` y, si se sabe, `guest_checkout_date`. `409` si no es una salida completada con daños sellados o ya hay un borrador |
+| GET/PATCH/DELETE | /claims/{id}/ | Detalle con total y plazos, cambio del día de salida o borrado con sus documentos |
+| GET    | /claims/{id}/damages/ | Daños sellados que se pueden reclamar |
+| POST   | /claims/{id}/items/ | Añade un daño: `point_id`, `kind` (`BREAKAGE`, `STAIN`, `MISSING`, `OTHER`), `cause`, `object_name`, `purchase_date`, `cost_basis` (`REPAIR`, `REPLACEMENT`) y `cost` en euros |
+| PATCH/DELETE | /claims/{id}/items/{item}/ | Cambia o quita un daño |
+| POST   | /claims/{id}/items/{item}/documents/ | Adjunta `file` (PDF, JPG o PNG; 10 MB; 5 por daño) con `kind` (`INVOICE`, `ESTIMATE`). `503` si el almacén no responde |
+| GET/DELETE | /claims/{id}/documents/{doc}/ | Descarga el original, siempre como adjunto, o lo borra |
+| POST   | /claims/{id}/issue/ | Emite: exige el sello de tiempo, el día de salida y la causa y el coste de cada daño |
+| POST   | /claims/{id}/correct/ | Copia una emitida en un borrador con la versión siguiente |
+
+- **Una emitida no se edita.** Sí se puede borrar entera, y borrar sus facturas porque pueden llevar datos personales: la factura desaparece de todas las versiones y en las emitidas queda solo su huella SHA-256. El archivo se borra del almacén en segundo plano y, si no responde, se reintenta cada 5 minutos.
+- **Versiones:** el número de una borrada no se reutiliza. Hasta 20 reclamaciones por inspección.
+- **Si la inspección se reabre**, `root_is_current` pasa a `false` y la reclamación ya no se puede emitir ni corregir.
+- **Borrar una inspección con reclamaciones** (o su propiedad) responde `409`: antes hay que borrar las reclamaciones.
+- **Plazos:** los de Airbnb, contados desde la salida del huésped. Están en `claims/deadlines.py` con su fuente y la fecha en que se consultaron.
 
 ### Auditoría pública
 
