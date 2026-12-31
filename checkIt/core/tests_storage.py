@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from core.storage import SharedModelS3Storage
+
 # En otro proceso: los ajustes solo montan S3 si hay bucket al arrancar
 _SCRIPT = """
 import json, django
@@ -24,6 +26,30 @@ import django
 django.setup()
 from django.core.files.storage import default_storage as s
 print(len(s.open('foto.jpg').read()))
+"""
+
+# Cuatro hilos que estrenan el almacén a la vez, como los de la web
+_MODELS = """
+import json, threading, django
+django.setup()
+from botocore.loaders import JSONFileLoader
+from django.core.files.storage import default_storage as s
+loaded, clients, real = [], [], JSONFileLoader.load_file
+def load_file(self, path):
+    data = real(self, path)
+    if data and '/s3/' in path and path.endswith('service-2'):  # sin sus complementos, que no pesan
+        loaded.append(path)
+    return data
+JSONFileLoader.load_file = load_file
+s.bucket_name  # crea el almacén: si no, cada hilo estrenaría el suyo
+start = threading.Barrier(4)
+def use():
+    start.wait()
+    clients.append(s.connection.meta.client)
+threads = [threading.Thread(target=use) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+print(json.dumps([len(loaded), len(set(map(id, clients)))]))
 """
 
 
@@ -62,7 +88,7 @@ class S3SettingsTest(SimpleTestCase):
 
     def _settings(self):
         name, *values = json.loads(self._run(_SCRIPT))
-        self.assertEqual(name, 'S3Storage')
+        self.assertEqual(name, 'SharedModelS3Storage')
         return values
 
     def test_large_files_go_to_disk_and_upload_one_part_at_a_time(self):
@@ -70,6 +96,18 @@ class S3SettingsTest(SimpleTestCase):
         # 0 quiere decir «sin límite»: nunca pasaría a disco
         self.assertTrue(0 < in_memory <= 5 * 1024 * 1024)
         self.assertFalse(threads)
+
+    def test_threads_share_the_s3_definition_but_not_the_client(self):
+        # Cada copia ocupa unos 12 MB. La conexión sigue siendo de cada hilo
+        self.assertEqual(json.loads(self._run(_MODELS)), [1, 4])
+
+    def test_the_session_uses_the_credentials_of_the_settings(self):
+        # Sin ellas, boto3 buscaría otras en el entorno sin avisar
+        storage = SharedModelS3Storage(access_key='clave', secret_key='secreto', security_token='token')
+        self.assertEqual(
+            tuple(storage._create_session().get_credentials().get_frozen_credentials())[:3],
+            ('clave', 'secreto', 'token'),
+        )
 
     def test_a_silent_bucket_does_not_hold_the_request_for_minutes(self):
         *_, connect, read, retries, downloads, url = self._settings()

@@ -49,6 +49,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), huellaCabeceras, conexionesEnLaCsp, paginasEstaticas, VitePWA(opcionesPWA)],
   // Quita del código los mensajes de depuración de Sentry (opción oficial del SDK)
   define: { __SENTRY_DEBUG__: "false" },
+  // Las pruebas de e2e/ son de Playwright (npm run test:e2e)
+  test: { exclude: ["**/node_modules/**", "e2e/**"] },
   // `vite preview` responde con las cabeceras de producción: así la CSP se prueba en local
   preview: { headers: Object.fromEntries(globales.map((h) => [h.key, h.value])) },
   server: {

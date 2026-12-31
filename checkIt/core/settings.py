@@ -181,7 +181,7 @@ if AWS_STORAGE_BUCKET_NAME:
     from botocore.config import Config
 
     STORAGES['default'] = {
-        'BACKEND': 'storages.backends.s3.S3Storage',
+        'BACKEND': 'core.storage.SharedModelS3Storage',
         'OPTIONS': {
             'bucket_name': AWS_STORAGE_BUCKET_NAME,
             'access_key': config('AWS_ACCESS_KEY_ID'),

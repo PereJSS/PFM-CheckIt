@@ -136,6 +136,8 @@ Frontend disponible en:
 
 Tests (Vitest + Testing Library): `npm test`. Los vectores de `src/utils/__tests__/vectores_verificacion.json` salen del `merkle.py` real y `VectoresDelFrontendTest` los revalida en el backend.
 
+Recorrido completo en un navegador (Playwright): `npm run test:e2e`. Crea una inspección, la hace un operario con el móvil, descarga el acta firmada y verifica la foto en `/verificar`. Arranca solo la app compilada, con la CSP de producción, y un Django con base de datos, fotos, certificados y sello de tiempo temporales: no usa `db.sqlite3` ni sale a la red. La primera vez hace falta el navegador: `npx playwright install chromium-headless-shell`. Usa el Python de `.venv`, u otro con `E2E_PYTHON`.
+
 Vite proxifica automáticamente /api hacia http://localhost:8000 en desarrollo.
 
 Nota: el script run_gunicorn.sh espera el entorno virtual en .env. Si prefieres .venv, ajusta ese script o crea el entorno con nombre .env.
@@ -593,7 +595,7 @@ Configuración actual de producción (servicio web con *Root Directory* `checkIt
 | `REDIS_URL` | *Internal URL* de un **Key Value** de Render (plan gratuito, misma región que el web) |
 | `NUM_PROXIES` | `2` |
 
-Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Background Workers de Render no tienen plan gratuito. Las tareas van de una en una en un proceso aparte (`--pool=prefork --concurrency=1`): así se aplican sus límites de tiempo, que `--pool=solo` ignora, y una tarea colgada no bloquea las demás. `--max-memory-per-child` cambia ese proceso por uno nuevo si una tarea lo dejó con más de 130 MB (un acta lo deja en unos 150), para no agotar los 512. `core/celery.py` hace que los procesos compartan el código ya cargado. La web atiende hasta 4 peticiones a la vez (`gthread`) y suelta la que pasa 20 s sin que el cliente envíe o acepte nada (`gunicorn.conf.py`), pero decodifica las fotos de una en una (`core/images.py`), porque cada una puede pedir 150 MB. Limitaciones: comparte memoria con gunicorn y se duerme con el servicio web en el plan gratuito.
+Celery (con beat embebido, `-B`) corre **dentro del servicio web** porque los Background Workers de Render no tienen plan gratuito. Las tareas van de una en una en un proceso aparte (`--pool=prefork --concurrency=1`): así se aplican sus límites de tiempo, que `--pool=solo` ignora, y una tarea colgada no bloquea las demás. `--max-memory-per-child` cambia ese proceso por uno nuevo si una tarea lo dejó con más de 130 MB (un acta lo deja en unos 150), para no agotar los 512. `core/celery.py` hace que los procesos compartan el código ya cargado. La web atiende hasta 4 peticiones a la vez (`gthread`) y suelta la que pasa 20 s sin que el cliente envíe o acepte nada (`gunicorn.conf.py`), pero decodifica las fotos de una en una (`core/images.py`), porque cada una puede pedir 150 MB. Para no quedarse con esa memoria, `start.sh` fija las variables `MALLOC_*` de la web y los hilos comparten la definición de S3 (`core/storage.py`). Limitaciones: comparte memoria con gunicorn y se duerme con el servicio web en el plan gratuito.
 
 **Si Celery se cae** (como el 4 nov, cuando `kombu` 5.7.0 lo tumbó y la web siguió «live»):
 
@@ -671,3 +673,4 @@ GitHub Actions (`.github/workflows/ci.yml`) se ejecuta en cada push y pull reque
 - **Backend**: Python 3.10 y 3.13 (3.10 es el mínimo por `psycopg[binary]==3.3.4`), instala `checkIt/requirements.txt`, ejecuta `makemigrations --check --dry-run` y `manage.py test` (SQLite; Celery y TSA mockeados).
 - **Backend** también valida el esquema OpenAPI (`spectacular --validate --fail-on-warn`).
 - **Frontend**: Node 20, `npm ci`, `npm run lint -- --max-warnings 0`, `npm run build` y `npm test` (Vitest). El lockfile se regenera con `npx npm@10.8.2 install --package-lock-only` para que siga siendo compatible con el npm de Node 20.
+- **Recorrido completo**: `npm run test:e2e` (Playwright), con Python 3.11 y Node 20. Si falla, la traza queda 7 días como artefacto `e2e-traza`.
