@@ -38,7 +38,7 @@ def application(environ, start_response):
         body = bytes(40 * 1024 * 1024)
     else:
         fast.set()
-        body = os.environ.get('MALLOC_ARENA_MAX', '').encode()
+        body = ' '.join(f'{k}={v}' for k, v in sorted(os.environ.items()) if k.startswith('MALLOC_')).encode()
     start_response('200 OK', [('Content-Length', str(len(body)))])
     return [body]
 """
@@ -59,7 +59,7 @@ class StartCommandTest(SimpleTestCase):
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         # Sin las variables que cambiarían el comando, salvo la que Render puede fijar
-        env = {k: v for k, v in os.environ.items() if k not in ('GUNICORN_CMD_ARGS', 'MALLOC_ARENA_MAX')}
+        env = {k: v for k, v in os.environ.items() if k != 'GUNICORN_CMD_ARGS' and not k.startswith('MALLOC_')}
         env.update(WEB_CONCURRENCY='3', **changes)
         web = subprocess.Popen(
             [*shlex.split(command), '--bind', f'127.0.0.1:{port}'], cwd=folder, env=env,
@@ -114,11 +114,13 @@ class StartCommandTest(SimpleTestCase):
         thread = threading.Thread(target=lambda: slow.append(get('/slow')))
         thread.start()
         time.sleep(0.5)
-        arenas = get('/fast')
+        malloc = get('/fast').decode()
         thread.join(30)
         self.assertEqual(slow, [b'a tiempo'])
-        # Con una sola, los hilos no gastan más memoria que antes
-        self.assertEqual(arenas, b'1')
+        # Una sola reserva para todos los hilos, y lo que se libera vuelve al sistema
+        self.assertEqual(
+            malloc, 'MALLOC_ARENA_MAX=1 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072',
+        )
         # Los candados de las fotos y del login solo valen dentro de un proceso
         workers = Path(f'/proc/{web.pid}/task/{web.pid}/children')
         if workers.exists():

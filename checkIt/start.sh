@@ -20,7 +20,9 @@
 # KB) cambia ese proceso por uno nuevo tras una tarea pesada; si no, no la devuelve.
 # La web va con hilos: por defecto gunicorn atiende las peticiones de una en una, y subir una foto
 # espera segundos al sello. Con seis a la vez, /healthz tardaba 18 s. MALLOC_ARENA_MAX=1 evita que
-# cada hilo reserve su propia memoria: con él gastan menos que antes sin hilos (medido).
+# cada hilo reserve su propia memoria: con él gastan menos que antes sin hilos (medido). Los otros dos
+# MALLOC_ fijan en 128 KB cuándo se devuelve al sistema la memoria libre: si no, el límite sube solo
+# tras la primera foto y la web se queda con ella.
 # Un solo proceso: los candados de las fotos y de los intentos de login no valen entre procesos.
 # Con hilos, gunicorn no corta una petición colgada: el plazo lo pone cada llamada de red y, si es
 # el cliente quien no envía o no recibe, gunicorn.conf.py.
@@ -28,7 +30,7 @@
 set -u
 
 CMD_CELERY=${CHECKIT_CMD_CELERY:-celery -A core worker -B --pool=prefork --concurrency=1 --max-memory-per-child=130000 --loglevel=info}
-CMD_WEB=${CHECKIT_CMD_WEB:-env MALLOC_ARENA_MAX=1 gunicorn core.wsgi --config gunicorn.conf.py --workers 1 --worker-class gthread --threads 4}
+CMD_WEB=${CHECKIT_CMD_WEB:-env MALLOC_ARENA_MAX=1 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072 gunicorn core.wsgi --config gunicorn.conf.py --workers 1 --worker-class gthread --threads 4}
 ESPERA=${CHECKIT_ESPERA_CELERY_SEG:-60}
 
 celery_pid=
