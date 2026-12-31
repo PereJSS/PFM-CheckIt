@@ -173,12 +173,10 @@ def _validar_cert_fijado(cert_bytes, gen_time):
 _HASHES_ADMITIDOS = {'sha256', 'sha384', 'sha512'}
 
 
-def _comprobar_sello(tst, certificado, digest, nonce, data=None):
+def _comprobar_sello(tst, certificado, digest, nonce):
     """Lo mismo que rfc3161ng.check_timestamp, pero verificando la firma según el tipo de
     clave de la TSA: rfc3161ng solo admite RSA y FreeTSA firma con curva elíptica desde
     octubre de 2026. Lanza ValueError (o InvalidSignature) si algo no cuadra."""
-    if digest is None:
-        digest = hashlib.sha256(data or b'').digest()
     signed_data = tst.content
     cert = rfc3161ng_api.load_certificate(signed_data, certificado)
     if int(tst.tst_info['nonce']) != int(nonce):
@@ -227,18 +225,14 @@ def _comprobar_sello(tst, certificado, digest, nonce, data=None):
         raise ValueError(f'tipo de clave de la TSA no admitido: {type(clave).__name__}')
 
 
-def _digest_y_datos(evidencia_hash):
-    # Si llega un hash hexadecimal válido (64 chars), lo usamos como digest real.
-    # Si no, hacemos fallback a data bytes para no romper flujo de negocio.
-    if not evidencia_hash:
-        return None, None
-    hash_txt = str(evidencia_hash).strip()
-    if len(hash_txt) == 64:
-        try:
-            return bytes.fromhex(hash_txt), None
-        except ValueError:
-            pass
-    return None, hash_txt.encode('utf-8')
+def _digest(sha256_hex):
+    """Los 32 bytes de un SHA-256 en hexadecimal, o None si no lo es."""
+    text = str(sha256_hex or '').strip()
+    try:
+        digest = bytes.fromhex(text)
+    except ValueError:
+        return None
+    return digest if len(text) == 64 and len(digest) == 32 else None
 
 
 def solicitar_sello_tiempo(evidencia_hash, perfil=PERFIL_EVIDENCIAS):
@@ -248,6 +242,11 @@ def solicitar_sello_tiempo(evidencia_hash, perfil=PERFIL_EVIDENCIAS):
     ``verificado`` (si la firma se validó contra el certificado fijado de la
     TSA) y ``cualificada`` (configuración del perfil, y solo si está verificado).
     """
+    digest = _digest(evidencia_hash)
+    if digest is None:
+        # Sellar otro texto daría un sello que no demuestra nada de la foto
+        logger.error('No se pide el sello: lo recibido no es un SHA-256')
+        return None
     conf = configuracion(perfil)
     try:
         # Antes de pedir el sello: si no se puede leer, ningún sello pasaría la verificación
@@ -259,10 +258,8 @@ def solicitar_sello_tiempo(evidencia_hash, perfil=PERFIL_EVIDENCIAS):
         )
         return None
     try:
-        digest, data = _digest_y_datos(evidencia_hash)
         nonce = secrets.randbits(63)
         req = rfc3161ng.make_timestamp_request(
-            data=data,
             digest=digest,
             hashname='sha256',
             include_tsa_certificate=True,
@@ -290,7 +287,7 @@ def solicitar_sello_tiempo(evidencia_hash, perfil=PERFIL_EVIDENCIAS):
 
         try:
             # Sin certificado fijado (b''), valida contra el que trae el token
-            _comprobar_sello(tst, cert_tsa or b'', digest, nonce, data)
+            _comprobar_sello(tst, cert_tsa or b'', digest, nonce)
             if cert_tsa:
                 _validar_cert_fijado(cert_tsa, timestamp)
         except Exception as err:

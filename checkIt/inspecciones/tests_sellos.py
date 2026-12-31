@@ -146,6 +146,19 @@ class TSAVerificadaTest(TestCase):
         self.assertIsNotNone(datos['timestamp'])
         self.assertTrue(datos['token'])
 
+    def test_what_is_not_a_sha256_is_not_sent_to_the_tsa(self):
+        # Un sello sobre otro texto no demostraría nada de la foto
+        spaced = ' '.join(['ab'] * 21) + 'ab'  # 64 caracteres, pero solo 22 bytes
+        self.assertEqual(len(spaced), 64)
+        for value in (None, '', 'foto.jpg', 'g' * 64, HASH_A[:-2], HASH_A + 'ab', spaced):
+            with self.subTest(value=value):
+                with self.settings(TSA_CERT=self.ruta_cert), \
+                        patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)) as post, \
+                        self.assertLogs('inspecciones.services.tsa', level='ERROR') as logs:
+                    self.assertIsNone(self._solicitar(value))
+                post.assert_not_called()
+                self.assertIn('no es un SHA-256', logs.output[0])
+
     def test_la_hora_del_sello_lleva_zona_utc(self):
         # genTime es UTC por RFC 3161; sin zona, Django avisaba con RuntimeWarning al guardarla
         with patch('inspecciones.services.tsa.requests.post', side_effect=_post_con_tsa(self.dummy)), \
