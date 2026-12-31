@@ -9,7 +9,7 @@ from rest_framework import viewsets
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.signing import BadSignature, SignatureExpired
@@ -790,6 +790,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             throttle_classes=[ScopedRateThrottle], throttle_scope='evidencias')
     def upload_evidence(self, request, pk=None):
         """POST /api/v1/inspecciones/{id}/evidencias/ (repetir el mismo envío no duplica la foto)"""
+        from .services.almacen import StorageUnavailable, discard_photo, store_photo
         inspeccion = self.get_object()
         usuario = request.user
 
@@ -879,29 +880,53 @@ class InspeccionViewSet(viewsets.ModelViewSet):
         # La TSA se consulta antes del bloqueo para no retener la fila durante la llamada de red
         tsa_data = solicitar_sello_tiempo(hash_sha256)
 
-        with transaction.atomic():
-            # Mismo bloqueo que congelar_manifiesto: o la evidencia entra antes del
-            # congelado y queda en el manifiesto, o ve la inspección completada
-            estado = Inspeccion.objects.select_for_update().values_list('estado', flat=True).get(pk=inspeccion.pk)
-            # Se repite con la inspección bloqueada: reemplazar el checklist a la vez no deja
-            # la foto apuntando a un punto borrado, y el primer envío pudo acabar entretanto
-            punto, aviso = _resolver_punto(inspeccion, punto_pedido)
-            previa = _foto_ya_guardada(inspeccion, punto, estancia, **declarado)
-            if previa:
-                return self._respuesta_evidencia(previa, aviso, status.HTTP_200_OK)
-            if estado == Inspeccion.Estado.COMPLETADA:
-                return completada
-            if _tope_de_fotos(inspeccion):
-                return tope
-            evidencia = Evidencia.objects.create(
-                inspeccion=inspeccion,
-                foto=foto,
-                estancia=punto.estancia.nombre if punto else estancia,
-                punto=punto,
-                **declarado,
-                tsa_timestamp=tsa_data.get('timestamp') if tsa_data else None,
-                tsa_token=tsa_data.get('token') if tsa_data else None,
-            )
+        # Y la foto se sube también antes: con R2 lento, completar u otra subida esperarían
+        evidencia = Evidencia(
+            inspeccion=inspeccion,
+            foto=foto,
+            **declarado,
+            tsa_timestamp=tsa_data.get('timestamp') if tsa_data else None,
+            tsa_token=tsa_data.get('token') if tsa_data else None,
+        )
+        try:
+            store_photo(evidencia)
+        except StorageUnavailable as e:
+            return Response({"error": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        unsaved, saving = None, False
+        try:
+            with transaction.atomic():
+                # Mismo bloqueo que congelar_manifiesto: o la evidencia entra antes del
+                # congelado y queda en el manifiesto, o ve la inspección completada
+                estado = Inspeccion.objects.select_for_update().values_list('estado', flat=True).get(pk=inspeccion.pk)
+                # Se repite con la inspección bloqueada: reemplazar el checklist a la vez no deja
+                # la foto apuntando a un punto borrado, y el primer envío pudo acabar entretanto
+                punto, aviso = _resolver_punto(inspeccion, punto_pedido)
+                previa = _foto_ya_guardada(inspeccion, punto, estancia, **declarado)
+                if previa:
+                    unsaved = self._respuesta_evidencia(previa, aviso, status.HTTP_200_OK)
+                elif estado == Inspeccion.Estado.COMPLETADA:
+                    unsaved = completada
+                elif _tope_de_fotos(inspeccion):
+                    unsaved = tope
+                else:
+                    evidencia.punto = punto
+                    evidencia.estancia = punto.estancia.nombre if punto else estancia
+                    saving = True
+                    evidencia.save()
+        except Exception as e:
+            if saving:
+                # Con un corte en el commit, la fila pudo quedar escrita: la foto no se borra
+                logger.warning('Foto %s subida sin confirmar que se guardó su evidencia', evidencia.foto.name)
+            else:
+                discard_photo(evidencia.foto.name)
+            if isinstance(e, Inspeccion.DoesNotExist):  # borrada mientras se subía la foto
+                raise Http404 from e
+            raise
+
+        if unsaved is not None:
+            discard_photo(evidencia.foto.name)
+            return unsaved
 
         if aviso:
             logger.warning(
