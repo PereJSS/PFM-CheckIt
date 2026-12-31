@@ -33,6 +33,9 @@ const setup = (extra = {}) => {
 const select = (name) => screen.getByRole("combobox", { name });
 const optionsOf = (name) => within(select(name)).getAllByRole("option").map((o) => o.textContent);
 const save = (user) => user.click(screen.getByRole("button", { name: /Crear inspección|Guardar cambios/ }));
+// El formato que admite el servidor (IDEMPOTENCY_KEY en inspecciones/views.py)
+const withKey = { headers: { "Idempotency-Key": expect.stringMatching(/^[\x21-\x7e]{1,64}$/) } };
+const sentKeys = () => api.post.mock.calls.map(([, , config]) => config?.headers?.["Idempotency-Key"]);
 const fill = async (user, kind, propiedad = "1") => {
   await user.selectOptions(select("Propiedad"), propiedad);
   await user.selectOptions(select("Operario"), "5");
@@ -58,7 +61,7 @@ describe("AssignInspectionForm: alta", () => {
     await fill(user, kind);
     expect(screen.queryByRole("combobox", { name: "Comparar con" }) !== null).toBe(kind === "CHECK_OUT");
     await save(user);
-    expect(api.post).toHaveBeenCalledExactlyOnceWith("/inspecciones/", { ...BASE, ...expected });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("/inspecciones/", { ...BASE, ...expected }, withKey);
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
@@ -72,7 +75,7 @@ describe("AssignInspectionForm: alta", () => {
     await user.selectOptions(select("Comparar con"), "4");
     expect(screen.queryByText(/^Propuesta/)).toBeNull(); // ya no es la propuesta
     await save(user);
-    expect(api.post).toHaveBeenLastCalledWith("/inspecciones/", expect.objectContaining({ baseline: 4 }));
+    expect(api.post).toHaveBeenLastCalledWith("/inspecciones/", expect.objectContaining({ baseline: 4 }), withKey);
   });
 
   it("«Ninguna» manda null: sin el campo, el servidor elegiría la última", async () => {
@@ -143,6 +146,90 @@ describe("AssignInspectionForm: alta", () => {
     await save(user); // se puede reintentar
     expect(api.post).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ["sin respuesta", new Error("Network Error")],
+    ["con un 500", rejection(500, {})],
+    ["con un 400", rejection(400, { operario: ["No está en activo."] })],
+  ])("reintentar tras un fallo %s repite la clave: si ya se creó, no crea otra", async (_, error) => {
+    api.post.mockRejectedValueOnce(error);
+    const { user, onSaved, onRejected } = setup();
+    await fill(user, "");
+    await save(user);
+    expect(onRejected).toHaveBeenCalledOnce(); // la tabla se recarga: puede que ya esté creada
+    await save(user);
+    const [first, second] = sentKeys();
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("si la clave ya creó otra (409), lo explica, recarga y el siguiente intento estrena clave", async () => {
+    api.post.mockRejectedValueOnce(rejection(409, { error: "Comprueba la lista antes de volver a crearla." }));
+    const { user, onSaved, onRejected } = setup();
+    await fill(user, "");
+    await save(user);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Comprueba la lista/);
+    expect(onRejected).toHaveBeenCalledOnce();
+    await save(user);
+    const [first, second] = sentKeys();
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("si el listado carga entre dos intentos, el reintento manda lo mismo: otros datos darían 409", async () => {
+    api.post.mockRejectedValueOnce(new Error("Network Error"));
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    await save(user);
+    update({ inspections: LIST });
+    await save(user);
+    const [first, second] = api.post.mock.calls;
+    expect(second).toEqual(first);
+  });
+
+  it("tras un fallo, lo que el usuario cambie sí se manda", async () => {
+    api.post.mockRejectedValueOnce(new Error("Network Error"));
+    const { user } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    await save(user);
+    await user.selectOptions(select("Operario"), "6");
+    await save(user);
+    expect(api.post.mock.calls[1][1]).toMatchObject({ operario: 6 });
+  });
+
+  it("tras un fallo, la referencia que elija el usuario sí se manda", async () => {
+    api.post.mockRejectedValueOnce(new Error("Network Error"));
+    const { user } = setup();
+    await fill(user, "CHECK_OUT");
+    await save(user);
+    await user.selectOptions(select("Comparar con"), "4");
+    await save(user);
+    expect(api.post.mock.calls[1][1]).toMatchObject({ baseline: 4 });
+  });
+
+  it("tras un rechazo del servidor se manda lo que se ve: no se creó nada", async () => {
+    api.post.mockRejectedValueOnce(rejection(400, { error: "No." }));
+    const { user, update } = setup({ inspections: null });
+    await fill(user, "CHECK_OUT");
+    await save(user);
+    update({ inspections: LIST });
+    await save(user);
+    expect(api.post.mock.calls[1][1]).toMatchObject({ baseline: 9 });
+  });
+
+  it("cada apertura del formulario usa su propia clave", async () => {
+    for (let i = 0; i < 2; i++) {
+      const { user } = setup();
+      await fill(user, "");
+      await save(user);
+      cleanup();
+    }
+    const [first, second] = sentKeys();
+    expect(first).toBeTruthy();
+    expect(second).not.toBe(first);
+  });
 });
 
 describe("AssignInspectionForm: edición", () => {
@@ -175,7 +262,7 @@ describe("AssignInspectionForm: edición", () => {
     const { user } = setup({ inspection: { ...FROM_PMS, kind: null, baseline: null } });
     await user.selectOptions(select("Tipo"), "CHECK_OUT");
     await save(user);
-    expect(api.patch).toHaveBeenCalledWith("/inspecciones/12/", { kind: "CHECK_OUT", baseline: 9 });
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith("/inspecciones/12/", { kind: "CHECK_OUT", baseline: 9 });
   });
 
   it("un rechazo de un campo que no se ve sale en el aviso general", async () => {
