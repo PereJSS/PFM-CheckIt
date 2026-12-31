@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from users.models import User
 from users.permissions import IsAdmin
 
 from .authentication import ApiKeyAuthentication
@@ -218,6 +219,12 @@ class WebhookEventReprocesarView(APIView):
         return Response({"id": evento.pk, "estado": evento.estado}, status=status.HTTP_202_ACCEPTED)
 
 
+def _lock_owner(user):
+    """Pone en fila los cambios de destinos de un mismo cliente: dos a la vez contarían lo
+    mismo y pasarían del máximo. no_key no estorba a quien solo referencia al usuario."""
+    User.objects.select_for_update(no_key=True).only('pk').filter(pk=user.pk).first()
+
+
 def _limite_destinos_superado(owner, excluir_pk=None):
     activos = WebhookDestino.objects.filter(owner=owner, activo=True)
     if excluir_pk is not None:
@@ -245,9 +252,11 @@ class WebhookDestinoListCreateView(APIView):
     def post(self, request):
         serializer = WebhookDestinoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get('activo', True) and _limite_destinos_superado(request.user):
-            return _respuesta_limite_destinos()
-        destino = serializer.save(owner=request.user)
+        with transaction.atomic():
+            _lock_owner(request.user)
+            if serializer.validated_data.get('activo', True) and _limite_destinos_superado(request.user):
+                return _respuesta_limite_destinos()
+            destino = serializer.save(owner=request.user)
         # El secreto de firma solo se devuelve aquí; no se puede recuperar después
         return Response(
             {**WebhookDestinoSerializer(destino).data, "secreto": destino.secreto},
@@ -271,10 +280,16 @@ class WebhookDestinoDetailView(APIView):
         destino = self._destino(request, pk)
         serializer = WebhookDestinoSerializer(destino, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        reactivar = serializer.validated_data.get('activo') and not destino.activo
-        if reactivar and _limite_destinos_superado(request.user, excluir_pk=destino.pk):
-            return _respuesta_limite_destinos()
-        serializer.save()
+        with transaction.atomic():
+            _lock_owner(request.user)
+            # Releído y bloqueado hasta guardar: otra petición pudo desactivarlo o borrarlo, y
+            # guardar lo leído antes repondría el secreto viejo si lo rotan a la vez
+            destino = serializer.instance = get_object_or_404(
+                WebhookDestino.objects.select_for_update(no_key=True), pk=pk, owner=request.user)
+            reactivar = serializer.validated_data.get('activo') and not destino.activo
+            if reactivar and _limite_destinos_superado(request.user, excluir_pk=destino.pk):
+                return _respuesta_limite_destinos()
+            serializer.save()
         return Response(serializer.data)
 
     def put(self, request, pk):
