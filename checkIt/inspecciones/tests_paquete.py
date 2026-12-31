@@ -884,10 +884,10 @@ class PaquetePrecondicionesTest(_ConExpediente, TestCase):
         self._falla('versión anterior')
 
     def test_storage_caido_no_se_presenta_como_integridad_rota(self):
-        from .services.paquete import PaqueteNoDisponible
+        from .services.almacen import StorageUnavailable
         default_storage.exists('')  # default_storage es perezoso: se fuerza a crear el storage real
         with patch.object(default_storage._wrapped, 'exists', side_effect=ConnectionError('R2 no responde')):
-            with self.assertRaises(PaqueteNoDisponible) as ctx:
+            with self.assertRaises(StorageUnavailable) as ctx:
                 # El PDF se abre antes: se deja pasar y falla al leer las fotos
                 with patch('inspecciones.services.paquete.abrir_pdf', return_value=io.BytesIO(PDF)):
                     _construir(self.inspeccion)

@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from ..models import Inspeccion
 from . import merkle
-from .almacen import abrir_pdf
+from .almacen import StorageUnavailable, abrir_pdf, report_storage_failure
 from .checklist import checklist_canonico
 from .tsa import PERFIL_EVIDENCIAS, PERFIL_MANIFIESTO, configuracion, url_segura
 from .verificador_paquete import (
@@ -76,7 +76,7 @@ def _abrir_pdf_listo(inspeccion):
 
 
 def _leer_foto(evidencia):
-    """Bytes de la foto o None si no existe. Si el storage falla, PaqueteNoDisponible:
+    """Bytes de la foto o None si no existe. Si el storage falla, StorageUnavailable:
     un corte de red no es una prueba manipulada."""
     try:
         if not evidencia.foto or not evidencia.foto.storage.exists(evidencia.foto.name):
@@ -86,8 +86,8 @@ def _leer_foto(evidencia):
     except FileNotFoundError:
         return None
     except Exception as e:
-        logger.warning('No se pudo leer la foto de la evidencia %s', evidencia.pk, exc_info=True)
-        raise PaqueteNoDisponible('El almacén de fotos no responde; inténtalo de nuevo en unos minutos.') from e
+        report_storage_failure(e, evidencia.inspeccion_id)
+        raise StorageUnavailable from e
 
 
 def _extension(evidencia):
@@ -578,7 +578,8 @@ def _comprobar_que_no_cambio(inspeccion):
 
 
 def construir_paquete(inspeccion):
-    """El ZIP del expediente, abierto y al principio. Lanza PaqueteNoDisponible o IntegridadRota."""
+    """El ZIP del expediente, abierto y al principio. Lanza PaqueteNoDisponible, IntegridadRota o
+    StorageUnavailable."""
     with _abrir_pdf_listo(inspeccion) as pdf:
         return _construir(inspeccion, pdf)
 

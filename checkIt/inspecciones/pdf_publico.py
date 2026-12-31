@@ -17,7 +17,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import Inspeccion
-from .services.almacen import abrir_pdf
+from .services.almacen import StorageUnavailable, abrir_pdf
 
 # Salt propio: un token de auditoría u otro uso no vale para descargar PDFs
 PDF_URL_SALT = 'checkit.inspeccion.pdf'
@@ -53,6 +53,7 @@ class InformePdfPublicoView(APIView):
             (200, 'application/pdf'): OpenApiTypes.BINARY,
             404: OpenApiResponse(description='Token no válido o PDF no disponible'),
             410: OpenApiResponse(description='URL caducada'),
+            503: OpenApiResponse(description='El almacén de archivos no responde'),
         },
     )
     def get(self, request, token):
@@ -63,7 +64,10 @@ class InformePdfPublicoView(APIView):
         except BadSignature:
             raise Http404
         inspeccion = Inspeccion.objects.filter(pk=inspeccion_id, pdf_estado=Inspeccion.PdfEstado.LISTO).first()
-        pdf = abrir_pdf(inspeccion) if inspeccion is not None else None
+        try:
+            pdf = abrir_pdf(inspeccion) if inspeccion is not None else None
+        except StorageUnavailable as e:
+            return Response({"error": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         if pdf is None:
             raise Http404
         return FileResponse(

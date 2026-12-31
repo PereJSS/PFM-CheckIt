@@ -649,7 +649,7 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             }),
             403: OpenApiResponse(description='Solo el administrador propietario'),
             404: OpenApiResponse(description='La inspección no existe o es de otro cliente'),
-            503: OpenApiResponse(description='No se pudo encolar la generación (broker no disponible)'),
+            503: OpenApiResponse(description='No se pudo encolar la generación o el almacén de archivos no responde'),
         },
         description='Con 202, consultar `claim-report-status` hasta `pdf_listo` y volver a pedir el PDF.',
     )
@@ -669,9 +669,12 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             )
 
         if inspeccion.pdf_estado == Inspeccion.PdfEstado.LISTO:
-            from .services.almacen import abrir_pdf
+            from .services.almacen import StorageUnavailable, abrir_pdf
             # Si el PDF ya no existe (p. ej. en un disco efímero borrado), se regenera
-            pdf = abrir_pdf(inspeccion)
+            try:
+                pdf = abrir_pdf(inspeccion)
+            except StorageUnavailable as e:
+                return Response({"error": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             if pdf is not None:
                 return FileResponse(
                     pdf,
@@ -751,11 +754,13 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             (200, 'application/zip'): OpenApiTypes.BINARY,
             403: OpenApiResponse(description='Solo el administrador propietario'),
             409: OpenApiResponse(description='Falta algo (inspección, sello o PDF) o la integridad no cuadra'),
+            503: OpenApiResponse(description='El almacén de archivos no responde'),
         },
     )
     @action(detail=True, methods=['get'], url_path='paquete-probatorio',
             throttle_classes=[ScopedRateThrottle], throttle_scope='paquete')
     def paquete_probatorio(self, request, pk=None):
+        from .services.almacen import StorageUnavailable
         from .services.paquete import IntegridadRota, PaqueteNoDisponible, construir_paquete, nombre_paquete
         usuario = request.user
         # get_object filtra por rol: una inspección ajena da 404, no 403
@@ -766,6 +771,8 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             paquete = construir_paquete(inspeccion)
         except PaqueteNoDisponible as e:
             return Response({"error": str(e)}, status=status.HTTP_409_CONFLICT)
+        except StorageUnavailable as e:
+            return Response({"error": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except IntegridadRota:
             return Response(
                 {"error": "No se entrega el paquete: la integridad de las fotos no cuadra con el manifiesto sellado."},
