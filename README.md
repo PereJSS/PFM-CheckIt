@@ -24,7 +24,7 @@ Cuando una inspección se completa, el backend puede generar un informe PDF firm
 | Persistencia        | SQLite (local), PostgreSQL (producción)      |
 | Firma PDF           | ReportLab, pyHanko                           |
 | Integridad temporal | RFC3161 (TSA)                                |
-| Tareas asíncronas   | Celery 5.3, Redis (broker)                   |
+| Tareas asíncronas   | Celery 5.6, Redis (broker)                   |
 
 ---
 
@@ -33,7 +33,6 @@ Cuando una inspección se completa, el backend puede generar un informe PDF firm
 ```text
 checkIt/
 ├── run_gunicorn.sh         # Arranque de Django con gunicorn
-├── requirements.txt        # Dependencias del entorno/host (no app)
 ├── checkIt/
 │   ├── Procfile             # Procesos web + worker para Render
 │   ├── core/                # settings, urls, wsgi, asgi, celery.py
